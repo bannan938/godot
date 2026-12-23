@@ -54,10 +54,6 @@
 #include "modules/modules_enabled.gen.h" // IWYU pragma: keep. For mono.
 #endif // TOOLS_ENABLED
 
-ProjectSettings *ProjectSettings::get_singleton() {
-	return singleton;
-}
-
 String ProjectSettings::get_project_data_dir_name() const {
 	return project_data_dir_name;
 }
