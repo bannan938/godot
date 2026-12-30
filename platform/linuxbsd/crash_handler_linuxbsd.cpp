@@ -53,6 +53,13 @@
 #include <cstdio>
 #include <cstdlib>
 
+#ifdef __GLIBC__
+#include <ucontext.h>
+#endif
+
+static void *bt_buffer[256];
+static size_t bt_size = 0;
+
 inline String find_addr2line_executable() {
 	List<String> args;
 	args.push_back("--version");
@@ -212,10 +219,6 @@ static String find_debugsymbols(const String &p_exec_path) {
 }
 
 static void handle_crash(int sig) {
-	signal(SIGSEGV, SIG_DFL);
-	signal(SIGFPE, SIG_DFL);
-	signal(SIGILL, SIG_DFL);
-
 	if (OS::get_singleton() == nullptr) {
 		abort();
 	}
@@ -224,8 +227,7 @@ static void handle_crash(int sig) {
 		std::_Exit(0);
 	}
 
-	void *bt_buffer[256];
-	size_t size = backtrace(bt_buffer, 256);
+	const size_t size = bt_size;
 	String exec_path = find_debugsymbols(OS::get_singleton()->get_executable_path());
 
 	String msg;
@@ -375,6 +377,31 @@ static void handle_crash(int sig) {
 	// Abort to pass the error to the OS
 	abort();
 }
+
+static void handle_crash_signal(int p_signal) {
+	signal(SIGSEGV, SIG_DFL);
+	signal(SIGFPE, SIG_DFL);
+	signal(SIGILL, SIG_DFL);
+
+	// Get the backtrace before switching stacks, as it can't be followed afterwards.
+	bt_size = backtrace(bt_buffer, 256);
+
+#ifdef __GLIBC__
+	// .NET runs signal handlers on an alternate stack of only a few pages,
+	// which is too small for `handle_crash()`. Continue on a larger one.
+	alignas(16) static uint8_t crash_stack[1024 * 1024];
+	static ucontext_t crash_context;
+	if (getcontext(&crash_context) == 0) {
+		crash_context.uc_stack.ss_sp = crash_stack;
+		crash_context.uc_stack.ss_size = sizeof(crash_stack);
+		crash_context.uc_link = nullptr;
+		makecontext(&crash_context, (void (*)())handle_crash, 1, p_signal);
+		setcontext(&crash_context);
+	}
+#endif // __GLIBC__
+
+	handle_crash(p_signal);
+}
 #endif
 
 CrashHandler::CrashHandler() {
@@ -401,8 +428,8 @@ void CrashHandler::disable() {
 
 void CrashHandler::initialize() {
 #ifdef CRASH_HANDLER_ENABLED
-	signal(SIGSEGV, handle_crash);
-	signal(SIGFPE, handle_crash);
-	signal(SIGILL, handle_crash);
+	signal(SIGSEGV, handle_crash_signal);
+	signal(SIGFPE, handle_crash_signal);
+	signal(SIGILL, handle_crash_signal);
 #endif
 }
