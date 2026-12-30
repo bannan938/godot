@@ -21,6 +21,9 @@ namespace Godot
 
         ~StringName()
         {
+            if (DisposablesTracker.IsShutDown)
+                return;
+
             Dispose(false);
         }
 
