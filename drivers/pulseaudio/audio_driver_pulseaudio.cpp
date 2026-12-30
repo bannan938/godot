@@ -109,8 +109,14 @@ void AudioDriverPulseAudio::pa_source_info_cb(pa_context *c, const pa_source_inf
 }
 
 void AudioDriverPulseAudio::pa_server_info_cb(pa_context *c, const pa_server_info *i, void *userdata) {
-	ERR_FAIL_NULL_MSG(i, "PulseAudio server info is null.");
 	AudioDriverPulseAudio *ad = static_cast<AudioDriverPulseAudio *>(userdata);
+
+	// The request failed (e.g. it timed out); signal the error so the waiting loop ends.
+	if (i == nullptr) {
+		ERR_PRINT("PulseAudio: server info error: " + String(pa_strerror(pa_context_errno(c))));
+		ad->pa_status--;
+		return;
+	}
 
 	ad->default_input_device = i->default_source_name;
 	ad->default_output_device = i->default_sink_name;
@@ -200,6 +206,8 @@ Error AudioDriverPulseAudio::init_output_device() {
 		ERR_PRINT("PulseAudio: init_output_device failed to detect number of output channels");
 		return err;
 	}
+
+	output_device_channels = pa_map.channels;
 
 	switch (pa_map.channels) {
 		case 1: // Mono
@@ -521,7 +529,15 @@ void AudioDriverPulseAudio::thread_func(void *p_udata) {
 					}
 				}
 
-				if (old_default_device != ad->default_output_device) {
+				bool output_changed = old_default_device != ad->default_output_device;
+				if (!output_changed && ad->pa_status > 0) {
+					// The number of channels can change while the device keeps its name.
+					const pa_channel_map old_map = ad->pa_map;
+					output_changed = ad->detect_channels() == OK && ad->pa_map.channels != ad->output_device_channels;
+					ad->pa_map = old_map;
+				}
+
+				if (output_changed) {
 					ad->finish_output_device();
 
 					Error err = ad->init_output_device();
