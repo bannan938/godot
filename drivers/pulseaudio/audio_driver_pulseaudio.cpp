@@ -207,6 +207,8 @@ Error AudioDriverPulseAudio::init_output_device() {
 		return err;
 	}
 
+	output_device_channels = pa_map.channels;
+
 	switch (pa_map.channels) {
 		case 1: // Mono
 		case 3: // Surround 2.1
@@ -527,7 +529,15 @@ void AudioDriverPulseAudio::thread_func(void *p_udata) {
 					}
 				}
 
-				if (old_default_device != ad->default_output_device) {
+				bool output_changed = old_default_device != ad->default_output_device;
+				if (!output_changed && ad->pa_status > 0) {
+					// The number of channels can change while the device keeps its name.
+					const pa_channel_map old_map = ad->pa_map;
+					output_changed = ad->detect_channels() == OK && ad->pa_map.channels != ad->output_device_channels;
+					ad->pa_map = old_map;
+				}
+
+				if (output_changed) {
 					ad->finish_output_device();
 
 					Error err = ad->init_output_device();
