@@ -18,6 +18,10 @@
 // With these materials, a light adds nothing that depends on its shadow to surfaces that face away from it.
 #if !defined(LIGHT_CODE_USED) && !defined(LIGHT_BACKLIGHT_USED) && !defined(LIGHT_CLEARCOAT_USED) && !defined(DIFFUSE_LAMBERT_WRAP) && !defined(DIFFUSE_TOON) && !defined(SPECULAR_TOON) && !defined(USE_SHADOW_TO_OPACITY)
 #define SHADOW_UNUSED_WHEN_FACING_AWAY
+// Rim and transmittance don't depend on the shadow, but they are also visible on surfaces facing away.
+#if !defined(LIGHT_RIM_USED) && !defined(LIGHT_TRANSMITTANCE_USED)
+#define LIGHT_UNUSED_WHEN_FACING_AWAY
+#endif
 #endif
 
 half D_GGX(half NoH, half roughness, hvec3 n, hvec3 h) {
@@ -500,6 +504,13 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		size = max(half(1.0) - size, half(0.0));
 	}
 
+#ifdef LIGHT_UNUSED_WHEN_FACING_AWAY
+	// Must match the conditions in `light_compute()`.
+	if (omni_attenuation <= HALF_FLT_MIN || size + dot(normal, hvec3(light_rel_vec / light_length)) <= half(0.0)) {
+		return;
+	}
+#endif
+
 	half shadow = half(1.0);
 #ifndef SHADOWS_DISABLED
 	// Omni light shadow.
@@ -809,6 +820,13 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		size = half(1.0) / sqrt(half(1.0) + t * t);
 		size = max(half(1.0) - size, half(0.0));
 	}
+
+#ifdef LIGHT_UNUSED_WHEN_FACING_AWAY
+	// Must match the conditions in `light_compute()`.
+	if (spot_attenuation <= HALF_FLT_MIN || size + dot(normal, light_rel_vec_norm) <= half(0.0)) {
+		return;
+	}
+#endif
 
 	half shadow = half(1.0);
 #ifndef SHADOWS_DISABLED
