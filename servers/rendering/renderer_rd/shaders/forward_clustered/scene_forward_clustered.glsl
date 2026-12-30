@@ -2420,6 +2420,13 @@ void fragment_shader(in SceneData scene_data) {
 					continue; // Statically baked light and object uses lightmap, skip
 				}
 
+#if defined(SHADOW_UNUSED_WHEN_FACING_AWAY) && !defined(USE_VERTEX_LIGHTING)
+				// Must match the calculation of NdotL in `light_compute()`.
+				if ((sc_use_directional_soft_shadows() ? directional_lights.data[i].size : 0.0) + dot(normal, directional_lights.data[i].direction) <= 0.0) {
+					continue;
+				}
+#endif
+
 				float shadow = 1.0;
 
 				if (directional_lights.data[i].shadow_opacity > 0.001) {

@@ -15,6 +15,11 @@
 #define SPEC_CONSTANT_LOOP_ANNOTATION
 #endif
 
+// With these materials, a light adds nothing that depends on its shadow to surfaces that face away from it.
+#if !defined(LIGHT_CODE_USED) && !defined(LIGHT_BACKLIGHT_USED) && !defined(LIGHT_CLEARCOAT_USED) && !defined(DIFFUSE_LAMBERT_WRAP) && !defined(DIFFUSE_TOON) && !defined(SPECULAR_TOON) && !defined(USE_SHADOW_TO_OPACITY)
+#define SHADOW_UNUSED_WHEN_FACING_AWAY
+#endif
+
 half D_GGX(half NoH, half roughness, hvec3 n, hvec3 h) {
 	half a = NoH * roughness;
 #ifdef EXPLICIT_FP16
