@@ -386,12 +386,11 @@ private:
 	};
 
 	struct DecalInstanceSort {
-		float nearest_depth; // view space depth of the near edge, affected by the sorting offset
-		float center_distance;
+		float depth;
 		DecalInstance *decal_instance;
 		Decal *decal;
 		bool operator<(const DecalInstanceSort &p_sort) const {
-			return nearest_depth < p_sort.nearest_depth;
+			return depth < p_sort.depth;
 		}
 	};
 

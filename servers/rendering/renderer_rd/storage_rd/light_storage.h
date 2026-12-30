@@ -170,12 +170,11 @@ private:
 	};
 
 	struct LightInstanceDepthSort {
-		float nearest_depth; // view space depth of the near edge
-		float center_distance;
+		float depth;
 		LightInstance *light_instance;
 		Light *light;
 		bool operator<(const LightInstanceDepthSort &p_sort) const {
-			return nearest_depth < p_sort.nearest_depth;
+			return depth < p_sort.depth;
 		}
 	};
 
