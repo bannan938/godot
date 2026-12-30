@@ -43,6 +43,17 @@ public:
 	void process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_format, float p_z_near, float p_z_far);
 
 private:
+	class TAABuffers : public RenderBufferCustomDataRD {
+		GDCLASS(TAABuffers, RenderBufferCustomDataRD);
+
+	public:
+		// The history textures come in pairs that swap roles after each frame, so they don't have to be copied.
+		uint32_t current = 0; // Index of the textures written by the next resolve.
+
+		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override {}
+		virtual void free_data() override {}
+	};
+
 	struct TAAResolvePushConstant {
 		float resolution_width;
 		float resolution_height;
@@ -54,7 +65,7 @@ private:
 	RID shader_version;
 	RID pipeline;
 
-	void resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_prev_velocity, RID p_history, Size2 p_resolution, float p_z_near, float p_z_far);
+	void resolve(RID p_frame, RID p_output, RID p_depth, RID p_velocity, RID p_prev_velocity, RID p_prev_velocity_dest, RID p_history, Size2 p_resolution, float p_z_near, float p_z_far);
 };
 
 } // namespace RendererRD
