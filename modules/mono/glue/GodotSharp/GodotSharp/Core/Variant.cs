@@ -40,7 +40,10 @@ public partial struct Variant : IDisposable
 
         private void Dispose(bool disposing)
         {
-            _native.DangerousSelfRef.Dispose();
+            // Dispose a copy on the stack, because the GC can move this object during the native call.
+            var native = (godot_variant)_native;
+            _native = default;
+            native.Dispose();
 
             if (_weakReferenceToSelf != null)
             {
