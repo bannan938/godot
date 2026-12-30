@@ -49,6 +49,9 @@ namespace Godot.Collections
 
         ~Dictionary()
         {
+            if (DisposablesTracker.IsShutDown)
+                return;
+
             Dispose(false);
         }
 

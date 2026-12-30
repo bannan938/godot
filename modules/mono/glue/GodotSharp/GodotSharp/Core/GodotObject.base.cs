@@ -97,6 +97,9 @@ namespace Godot
 
         ~GodotObject()
         {
+            if (DisposablesTracker.IsShutDown)
+                return;
+
             Dispose(false);
         }
 

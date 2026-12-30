@@ -50,6 +50,9 @@ namespace Godot
 
         ~NodePath()
         {
+            if (DisposablesTracker.IsShutDown)
+                return;
+
             Dispose(false);
         }
 

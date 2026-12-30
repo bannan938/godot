@@ -9,6 +9,13 @@ namespace Godot
 {
     internal static class DisposablesTracker
     {
+        private static volatile bool _isShutDown;
+
+        /// <summary>
+        /// Whether the engine is being torn down. Finalizers must not call into it anymore.
+        /// </summary>
+        internal static bool IsShutDown => _isShutDown;
+
         [UnmanagedCallersOnly]
         internal static void OnGodotShuttingDown()
         {
@@ -39,6 +46,10 @@ namespace Godot
             if (isStdoutVerbose)
                 GD.Print("Unloading: Disposing tracked instances...");
 
+            // The tracker can't find objects that are already waiting for their finalizer,
+            // so let the finalizers release them while the engine is still running.
+            GC.WaitForPendingFinalizers();
+
             // Dispose Godot Objects first, and only then dispose other disposables
             // like StringName, NodePath, Godot.Collections.Array/Dictionary, etc.
             // The Godot Object Dispose() method may need any of the later instances.
@@ -54,6 +65,11 @@ namespace Godot
                 if (item.TryGetTarget(out IDisposable? self))
                     self.Dispose();
             }
+
+            // Finalizers run in their own thread. Stop them from calling into the engine,
+            // and wait for the one that may be running, before the engine is torn down.
+            _isShutDown = true;
+            GC.WaitForPendingFinalizers();
 
             if (isStdoutVerbose)
                 GD.Print("Unloading: Finished disposing tracked instances.");

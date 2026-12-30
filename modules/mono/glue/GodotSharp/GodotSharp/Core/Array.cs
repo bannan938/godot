@@ -186,6 +186,9 @@ namespace Godot.Collections
 
         ~Array()
         {
+            if (DisposablesTracker.IsShutDown)
+                return;
+
             Dispose(false);
         }
 
