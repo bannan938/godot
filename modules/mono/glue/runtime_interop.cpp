@@ -205,7 +205,8 @@ void godotsharp_internal_refcounted_disposed(Object *p_ptr, GCHandleIntPtr p_gch
 		if (data) {
 			CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)data)->get();
 			if (script_binding.inited) {
-				if (!script_binding.gchandle.is_released()) {
+				// There is nothing to free if the handle already belongs to a newer managed instance.
+				if (p_gchandle_to_free.value && !script_binding.gchandle.is_released()) {
 					if (rc->get_reference_count() == 1 && script_binding.gchandle.is_weak()) {
 						// The GCHandle is just swapped, so get the swapped handle to release
 						// See: CSharpLanguage::_instance_binding_reference_callback(void *p_token, void *p_binding, GDExtensionBool p_reference)
@@ -234,6 +235,10 @@ GCHandleIntPtr godotsharp_internal_unmanaged_get_script_instance_managed(Object 
 
 		if (cs_instance) {
 			*r_has_cs_script_instance = true;
+			if (!cs_instance->recreate_collected_managed()) {
+				p_unmanaged->set_script_instance(nullptr);
+				return { nullptr };
+			}
 			return cs_instance->get_gchandle_intptr();
 		}
 	}
@@ -267,8 +272,11 @@ GCHandleIntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(Obj
 
 	MonoGCHandleData &gchandle = script_binding.gchandle;
 
-	// TODO: Possible data race?
-	CRASH_COND(gchandle.get_intptr().value != p_old_gchandle.value);
+	MutexLock lock(CSharpLanguage::get_singleton()->get_language_bind_mutex());
+
+	if (!gchandle.is_released() && gchandle.get_intptr().value != p_old_gchandle.value) {
+		return gchandle.get_intptr(); // Another thread already created a new one.
+	}
 
 	CSharpLanguage::get_singleton()->release_script_gchandle(gchandle);
 	script_binding.inited = false;
