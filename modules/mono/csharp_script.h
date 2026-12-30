@@ -374,6 +374,7 @@ class CSharpInstance : public ScriptInstance {
 	bool unsafe_referenced = false;
 	bool predelete_notified = false;
 	bool destructing_script_instance = false;
+	int collected_managed_count = 0; // Collected instances that were replaced before their finalizer ran.
 
 	Ref<CSharpScript> script;
 	MonoGCHandleData gchandle;
@@ -422,6 +423,9 @@ public:
 
 	void raise_event_signal(const StringName &p_event_signal_name, const Variant **p_args, int p_argcount, Callable::CallError &r_error) const;
 
+	/// Must only be called while holding a reference to the owner.
+	/// If this returns false, the caller must remove the script instance.
+	bool recreate_collected_managed();
 	void mono_object_disposed(GCHandleIntPtr p_gchandle_to_free);
 
 	/*

@@ -1260,6 +1260,9 @@ GDExtensionBool CSharpLanguage::_instance_binding_reference_callback(void *p_tok
 
 	MonoGCHandleData &gchandle = script_binding.gchandle;
 
+	// The finalizer may be releasing the handle at the same time. See: release_binding_gchandle_thread_safe()
+	MutexLock lock(get_singleton()->script_gchandle_release_mutex);
+
 	int refcount = rc_owner->get_reference_count();
 
 	if (!script_binding.inited) {
@@ -1268,7 +1271,7 @@ GDExtensionBool CSharpLanguage::_instance_binding_reference_callback(void *p_tok
 
 	if (p_reference) {
 		// Refcount incremented
-		if (refcount > 1 && gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
+		if (refcount > 1 && !gchandle.is_released() && gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
 			// The reference count was increased after the managed side was the only one referencing our owner.
 			// This means the owner is being referenced again by the unmanaged side,
 			// so the owner must hold the managed side alive again to avoid it from being GCed.
@@ -1899,6 +1902,24 @@ bool CSharpInstance::_internal_new_managed() {
 	return true;
 }
 
+bool CSharpInstance::recreate_collected_managed() {
+	MutexLock lock(CSharpLanguage::get_singleton()->language_bind_mutex);
+
+	if (!gchandle.is_released() || !unsafe_referenced) {
+		return true; // Not collected, already replaced, or still being created for the first time.
+	}
+
+	// The managed side was collected, but its finalizer didn't run yet. The finalizer will release the reference
+	// of the collected instance, so the new instance needs its own.
+
+	disconnect_event_signals();
+
+	collected_managed_count++;
+	unsafe_referenced = false;
+
+	return _internal_new_managed();
+}
+
 void CSharpInstance::mono_object_disposed(GCHandleIntPtr p_gchandle_to_free) {
 	// Must make sure event signals are not left dangling
 	disconnect_event_signals();
@@ -1911,15 +1932,26 @@ void CSharpInstance::mono_object_disposed(GCHandleIntPtr p_gchandle_to_free) {
 }
 
 void CSharpInstance::mono_object_disposed_baseref(GCHandleIntPtr p_gchandle_to_free, bool p_is_finalizer, bool &r_delete_owner, bool &r_remove_script_instance) {
+	MutexLock lock(CSharpLanguage::get_singleton()->language_bind_mutex);
+
+	r_remove_script_instance = false;
+
+	if (p_is_finalizer && collected_managed_count > 0) {
+		// Another managed instance already took over. See: recreate_collected_managed()
+		collected_managed_count--;
+		CSharpLanguage::get_singleton()->pre_unsafe_unreference(owner);
+		r_delete_owner = static_cast<RefCounted *>(owner)->unreference();
+		return;
+	}
+
 #ifdef DEBUG_ENABLED
 	CRASH_COND(!base_ref_counted);
-	CRASH_COND(gchandle.is_released());
+	// The handle is already released if the owner was referenced again after the managed side was collected.
+	CRASH_COND(gchandle.is_released() && !p_is_finalizer);
 #endif // DEBUG_ENABLED
 
 	// Must make sure event signals are not left dangling
 	disconnect_event_signals();
-
-	r_remove_script_instance = false;
 
 	if (_unreference_owner_unsafe()) {
 		// Safe to self destruct here with memdelete(owner), but it's deferred to the caller to prevent future mistakes.
@@ -1980,7 +2012,11 @@ void CSharpInstance::refcount_incremented() {
 
 	RefCounted *rc_owner = Object::cast_to<RefCounted>(owner);
 
-	if (rc_owner->get_reference_count() > 1 && gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
+	// Another thread may be swapping the handle too. The reference count must be read after locking,
+	// so that the last swap always matches the current count.
+	MutexLock lock(CSharpLanguage::get_singleton()->script_gchandle_release_mutex);
+
+	if (rc_owner->get_reference_count() > 1 && !gchandle.is_released() && gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
 		// The reference count was increased after the managed side was the only one referencing our owner.
 		// This means the owner is being referenced again by the unmanaged side,
 		// so the owner must hold the managed side alive again to avoid it from being GCed.
@@ -2011,9 +2047,11 @@ bool CSharpInstance::refcount_decremented() {
 
 	RefCounted *rc_owner = Object::cast_to<RefCounted>(owner);
 
+	MutexLock lock(CSharpLanguage::get_singleton()->script_gchandle_release_mutex); // See: refcount_incremented()
+
 	int refcount = rc_owner->get_reference_count();
 
-	if (refcount == 1 && !gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
+	if (refcount == 1 && !gchandle.is_released() && !gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
 		// If owner owner is no longer referenced by the unmanaged side,
 		// the managed instance takes responsibility of deleting the owner when GCed.
 
