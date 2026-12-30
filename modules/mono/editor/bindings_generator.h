@@ -401,6 +401,12 @@ class BindingsGenerator {
 		bool cs_in_expr_is_unsafe = false;
 
 		/**
+		 * Whether the parameter owns the native value that is passed to the internal call.
+		 * If so, it must be kept alive until the call returns, or it may be finalized while in use.
+		 */
+		bool cs_in_needs_keep_alive = false;
+
+		/**
 		 * One or more statements that transform the parameter before being passed to the internal call.
 		 * If the statement adds a local that must be passed as the argument instead of the parameter,
 		 * the expression with the name of that local must be specified with [cs_in_expr].
