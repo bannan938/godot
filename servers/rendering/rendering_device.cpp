@@ -348,6 +348,8 @@ void RenderingDevice::_tlas_remove_blas_dependencies(AccelerationStructure *p_tl
 RID RenderingDevice::blas_create(Span<AccelerationStructureGeometry> p_geometries, BitField<AccelerationStructureFlagBits> p_flags) {
 	ERR_FAIL_COND_V_MSG(!has_feature(SUPPORTS_RAYTRACING_PIPELINE) && !has_feature(SUPPORTS_RAY_QUERY), RID(), "The current rendering device has neither raytracing pipeline nor ray query support.");
 
+	ERR_FAIL_COND_V_MSG(p_geometries.is_empty(), RID(), "A BLAS needs at least one geometry.");
+
 	thread_local LocalVector<RDD::AccelerationStructureGeometry> rdd_geometries;
 	rdd_geometries.resize(p_geometries.size());
 
@@ -356,7 +358,9 @@ RID RenderingDevice::blas_create(Span<AccelerationStructureGeometry> p_geometrie
 
 	for (uint64_t i = 0; i < p_geometries.size(); i++) {
 		const AccelerationStructureGeometry &rd_geometry = p_geometries[i];
+		ERR_FAIL_COND_V_MSG(rd_geometry.vertex_count == 0, RID(), "A geometry must have a vertex count greater than 0.");
 		if (rd_geometry.index_buffer.is_valid()) {
+			ERR_FAIL_COND_V_MSG(rd_geometry.index_count == 0, RID(), "An indexed geometry must have an index count greater than 0.");
 			ERR_FAIL_COND_V_MSG((rd_geometry.index_count % 3) != 0, RID(), "An indexed geometry must have an index count that is a multiple of 3.");
 		} else {
 			ERR_FAIL_COND_V_MSG((rd_geometry.vertex_count % 3) != 0, RID(), "A non-indexed geometry must have a vertex count that is a multiple of 3.");
@@ -368,9 +372,11 @@ RID RenderingDevice::blas_create(Span<AccelerationStructureGeometry> p_geometrie
 
 		Buffer *vertex_buffer = vertex_buffer_owner.get_or_null(rd_geometry.vertex_buffer);
 		ERR_FAIL_NULL_V(vertex_buffer, RID());
+		ERR_FAIL_COND_V_MSG(!vertex_buffer->usage.has_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT), RID(), "The vertex buffer must be created with BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT.");
 
-		ERR_FAIL_COND_V_MSG((rd_geometry.vertex_offset + rd_geometry.vertex_count * rd_geometry.vertex_stride) > vertex_buffer->size, RID(), "The specified vertex offset and count are outside the range of the vertex buffer.");
 		ERR_FAIL_COND_V_MSG(rd_geometry.vertex_format >= DataFormat::DATA_FORMAT_MAX, RID(), "An invalid vertex format was specified.");
+		ERR_FAIL_COND_V_MSG(rd_geometry.vertex_stride < get_format_vertex_size(rd_geometry.vertex_format), RID(), "The specified vertex stride is smaller than the size of the vertex format.");
+		ERR_FAIL_COND_V_MSG((rd_geometry.vertex_offset + rd_geometry.vertex_count * rd_geometry.vertex_stride) > vertex_buffer->size, RID(), "The specified vertex offset and count are outside the range of the vertex buffer.");
 
 		rdd_geometry.vertex_buffer = vertex_buffer->driver_id;
 		rdd_geometry.vertex_offset = rd_geometry.vertex_offset;
@@ -389,6 +395,7 @@ RID RenderingDevice::blas_create(Span<AccelerationStructureGeometry> p_geometrie
 		if (rd_geometry.index_buffer.is_valid()) {
 			IndexBuffer *index_buffer = index_buffer_owner.get_or_null(rd_geometry.index_buffer);
 			ERR_FAIL_NULL_V(index_buffer, RID());
+			ERR_FAIL_COND_V_MSG(!index_buffer->usage.has_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT), RID(), "The index buffer must be created with BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT.");
 
 			uint32_t index_stride = (index_buffer->format == INDEX_BUFFER_FORMAT_UINT32 ? sizeof(uint32_t) : sizeof(uint16_t));
 			ERR_FAIL_COND_V_MSG((rd_geometry.index_offset + rd_geometry.index_count * index_stride) > index_buffer->size, RID(), "The specified index offset and count are outside the range of the index buffer.");
@@ -497,6 +504,7 @@ Error RenderingDevice::blas_build(RID p_blas) {
 
 	AccelerationStructure *blas = acceleration_structure_owner.get_or_null(p_blas);
 	ERR_FAIL_NULL_V_MSG(blas, ERR_INVALID_PARAMETER, "BLAS argument is not valid.");
+	ERR_FAIL_COND_V_MSG(blas->type != RDD::ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL, ERR_INVALID_PARAMETER, "BLAS argument is not a BLAS.");
 
 	Error err = _acceleration_structure_scratch_buffer_create(blas);
 	ERR_FAIL_COND_V(err != OK, err);
@@ -518,6 +526,7 @@ Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance
 
 	AccelerationStructure *tlas = acceleration_structure_owner.get_or_null(p_tlas);
 	ERR_FAIL_NULL_V_MSG(tlas, ERR_INVALID_PARAMETER, "TLAS argument is not valid.");
+	ERR_FAIL_COND_V_MSG(tlas->type != RDD::ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL, ERR_INVALID_PARAMETER, "TLAS argument is not a TLAS.");
 	ERR_FAIL_COND_V_MSG(p_instances.size() > tlas->max_instance_count, ERR_INVALID_PARAMETER, "Exceeded the maximum amount of instances allowed in the TLAS.");
 
 	Error err = _acceleration_structure_scratch_buffer_create(tlas);
@@ -4945,6 +4954,17 @@ void RenderingDevice::uniform_set_set_invalidation_callback(RID p_uniform_set, I
 	us->invalidated_callback_userdata = p_userdata;
 }
 
+#ifdef DEBUG_ENABLED
+bool RenderingDevice::_uniform_set_validate_acceleration_structures(const UniformSet *p_uniform_set) {
+	for (RID acceleration_structure_id : p_uniform_set->acceleration_structures) {
+		const AccelerationStructure *acceleration_structure = acceleration_structure_owner.get_or_null(acceleration_structure_id);
+		ERR_FAIL_NULL_V(acceleration_structure, false);
+		ERR_FAIL_COND_V_MSG(acceleration_structure->invalidated, false, "Acceleration structure either has not been built yet, or has been invalidated by an operation and needs to be rebuilt.");
+	}
+	return true;
+}
+#endif
+
 bool RenderingDevice::uniform_sets_have_linear_pools() const {
 	return driver->uniform_sets_have_linear_pools();
 }
@@ -5918,6 +5938,13 @@ void RenderingDevice::draw_list_bind_uniform_set(DrawListID p_list, RID p_unifor
 	const UniformSet *uniform_set = uniform_set_owner.get_or_null(p_uniform_set);
 	ERR_FAIL_NULL(uniform_set);
 
+#ifdef DEBUG_ENABLED
+	// Fragment shaders can trace acceleration structures with ray queries.
+	if (!_uniform_set_validate_acceleration_structures(uniform_set)) {
+		return;
+	}
+#endif
+
 	if (p_index > draw_list.state.set_count) {
 		draw_list.state.set_count = p_index;
 	}
@@ -6617,11 +6644,8 @@ void RenderingDevice::raytracing_list_bind_uniform_set(RaytracingListID p_list, 
 	ERR_FAIL_NULL(uniform_set);
 
 #ifdef DEBUG_ENABLED
-	// Validate the acceleration structures.
-	for (RID acceleration_structure_id : uniform_set->acceleration_structures) {
-		AccelerationStructure *acceleration_structure = acceleration_structure_owner.get_or_null(acceleration_structure_id);
-		ERR_FAIL_NULL(acceleration_structure);
-		ERR_FAIL_COND_MSG(acceleration_structure->invalidated, "Acceleration structure either has not been built yet, or has been invalidated by an operation and needs to be rebuilt.");
+	if (!_uniform_set_validate_acceleration_structures(uniform_set)) {
+		return;
 	}
 #endif
 
@@ -6893,6 +6917,13 @@ void RenderingDevice::compute_list_bind_uniform_set(ComputeListID p_list, RID p_
 
 	UniformSet *uniform_set = uniform_set_owner.get_or_null(p_uniform_set);
 	ERR_FAIL_NULL(uniform_set);
+
+#ifdef DEBUG_ENABLED
+	// Compute shaders can trace acceleration structures with ray queries.
+	if (!_uniform_set_validate_acceleration_structures(uniform_set)) {
+		return;
+	}
+#endif
 
 	if (p_index > compute_list.state.set_count) {
 		compute_list.state.set_count = p_index;
