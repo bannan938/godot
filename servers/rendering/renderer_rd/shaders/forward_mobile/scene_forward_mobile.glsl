@@ -591,7 +591,8 @@ void vertex_shader(in vec3 vertex,
 		// Calculate the contribution from the shadowed light so we can scale the shadows accordingly.
 		half diff_avg = dot(diffuse_light.rgb, hvec3(0.33333));
 		half diff_dir_avg = dot(directional_diffuse, hvec3(0.33333));
-		if (diff_avg > half(0.0)) {
+		// The reciprocal of smaller values overflows half floats.
+		if (diff_avg > HALF_FLT_MIN) {
 			diffuse_light.a = diff_dir_avg / (diff_avg + diff_dir_avg);
 		} else {
 			diffuse_light.a = half(1.0);
@@ -601,7 +602,7 @@ void vertex_shader(in vec3 vertex,
 
 		half spec_avg = dot(specular_light.rgb, hvec3(0.33333));
 		half spec_dir_avg = dot(directional_specular, hvec3(0.33333));
-		if (spec_avg > half(0.0)) {
+		if (spec_avg > HALF_FLT_MIN) {
 			specular_light.a = spec_dir_avg / (spec_avg + spec_dir_avg);
 		} else {
 			specular_light.a = half(1.0);
