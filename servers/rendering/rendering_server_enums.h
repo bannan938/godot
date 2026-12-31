@@ -971,6 +971,11 @@ enum Features {
 };
 #endif
 
+enum CpuGpuSyncMode {
+	CPU_GPU_SYNC_PARALLEL,
+	CPU_GPU_SYNC_SEQUENTIAL,
+};
+
 } // namespace RenderingServerEnums
 
 // Alias to make it easier to use.
