@@ -1547,6 +1547,13 @@
 				Sets the quality level of the screen-space ambient occlusion (SSAO) post-process effect. See [Environment] for more details.
 			</description>
 		</method>
+		<method name="environment_set_ssao_type">
+			<return type="void" />
+			<param index="0" name="type" type="int" enum="RenderingServer.EnvironmentSSAOType" />
+			<description>
+				Sets the method used for the screen-space ambient occlusion (SSAO) post-process effect. See [member ProjectSettings.rendering/environment/ssao/type].
+			</description>
+		</method>
 		<method name="environment_set_ssil_quality">
 			<return type="void" />
 			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentSSILQuality" />
@@ -5926,6 +5933,12 @@
 		</constant>
 		<constant name="ENV_SSAO_QUALITY_ULTRA" value="4" enum="EnvironmentSSAOQuality">
 			Highest quality screen-space ambient occlusion. Uses the adaptive target setting which can be dynamically adjusted to smoothly balance performance and visual quality.
+		</constant>
+		<constant name="ENV_SSAO_TYPE_ASSAO" value="0" enum="EnvironmentSSAOType">
+			Adaptive screen-space ambient occlusion. This is the default.
+		</constant>
+		<constant name="ENV_SSAO_TYPE_GTAO" value="1" enum="EnvironmentSSAOType">
+			Ground-truth ambient occlusion. More accurate and more expensive than ASSAO.
 		</constant>
 		<constant name="ENV_SSIL_QUALITY_VERY_LOW" value="0" enum="EnvironmentSSILQuality">
 			Lowest quality of screen-space indirect lighting.
