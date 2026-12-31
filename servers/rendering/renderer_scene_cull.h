@@ -1160,6 +1160,8 @@ public:
 		// The camera frustum, swept towards the directional lights with shadows by the distance that shadow rays can reach.
 		bool raytracing_shadow_enabled = false;
 		Frustum raytracing_shadow_frustum;
+		// The layers that cast a shadow from at least one of these lights.
+		uint32_t raytracing_shadow_caster_mask = 0;
 	} cull;
 
 	// The planes of a camera frustum, moved so that it also holds what is within p_range of it.

@@ -3362,8 +3362,8 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 					if (cull_data.cull->raytracing_visible_enabled && LAYER_CHECK && !(idata.flags & InstanceData::FLAG_CAST_SHADOWS_ONLY) && IN_FRUSTUM(cull_data.cull->raytracing_visible_frustum)) {
 						mask |= RendererSceneRender::RAYTRACING_INSTANCE_MASK_VISIBLE;
 					}
-					// As with shadow maps, the layers of the camera don't decide what casts a shadow.
-					if (cull_data.cull->raytracing_shadow_enabled && (idata.flags & InstanceData::FLAG_CAST_SHADOWS) && IN_FRUSTUM(cull_data.cull->raytracing_shadow_frustum)) {
+					// As with shadow maps, only the layers that the camera shows and that the light's caster mask holds cast a shadow.
+					if (cull_data.cull->raytracing_shadow_enabled && (LAYER_CHECK & cull_data.cull->raytracing_shadow_caster_mask) && (idata.flags & InstanceData::FLAG_CAST_SHADOWS) && IN_FRUSTUM(cull_data.cull->raytracing_shadow_frustum)) {
 						mask |= RendererSceneRender::RAYTRACING_INSTANCE_MASK_SHADOW_CASTER;
 					}
 					if (mask != 0) {
@@ -3583,9 +3583,12 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 		if (raytracing_shadow_range > 0.0 && lights_with_shadow.size() > 0) {
 			// What a ray from a visible surface towards a light can hit is inside the camera frustum, swept towards that light.
+			// All these lights share one acceleration structure, so what casts a shadow from one of them does so from all.
 			Vector<Vector3> directions_to_lights;
+			cull.raytracing_shadow_caster_mask = 0;
 			for (const Instance *light : lights_with_shadow) {
 				directions_to_lights.push_back(light->transform.basis.get_column(Vector3::AXIS_Z).normalized());
+				cull.raytracing_shadow_caster_mask |= RSG::light_storage->light_get_shadow_caster_mask(light->base);
 			}
 			cull.raytracing_shadow_frustum = Frustum(raytracing_get_swept_frustum_planes(planes, directions_to_lights, raytracing_shadow_range));
 			cull.raytracing_shadow_enabled = true;
