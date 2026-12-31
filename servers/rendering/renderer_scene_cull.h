@@ -1339,6 +1339,7 @@ public:
 	PASS1RC(float, environment_get_ssao_ao_channel_affect, RID)
 
 	PASS6(environment_set_ssao_quality, RSE::EnvironmentSSAOQuality, bool, float, int, float, float)
+	PASS1(environment_set_ssao_type, RSE::EnvironmentSSAOType)
 
 	// SSIL
 	PASS6(environment_set_ssil, RID, bool, float, float, float, float)
