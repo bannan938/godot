@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="BoneAnimationTexture" inherits="ImageTexture" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Skeleton animations stored in a texture, to animate the instances of a [MultiMesh].
+	</brief_description>
+	<description>
+		Holds the bone matrices of all animations of an [AnimationLibrary]. A material that has it as [member BaseMaterial3D.bone_animation_texture] plays the animations in the vertex shader. This way, a [MultiMesh] can draw a crowd of animated characters with a single draw call, and without a [Skeleton3D] or an [AnimationPlayer] for each of them.
+		The [MultiMesh] must have [member MultiMesh.use_custom_data] enabled. The custom data of each instance selects the animation, its time and its speed. Get the value with [method get_instance_custom_data]:
+		[codeblocks]
+		[gdscript]
+		var texture = BoneAnimationTexture.new()
+		texture.bake($Character/Skeleton3D, $Character/AnimationPlayer.get_animation_library(""), $Character/Skeleton3D/Body.skin)
+		material.bone_animation_texture = texture
+
+		var multimesh = $Crowd.multimesh
+		for i in multimesh.instance_count:
+			multimesh.set_instance_custom_data(i, texture.get_instance_custom_data("idle", randf() * 10.0))
+		[/gdscript]
+		[csharp]
+		var texture = new BoneAnimationTexture();
+		var skeleton = GetNode&lt;Skeleton3D&gt;("Character/Skeleton3D");
+		var animationPlayer = GetNode&lt;AnimationPlayer&gt;("Character/AnimationPlayer");
+		texture.Bake(skeleton, animationPlayer.GetAnimationLibrary(""), GetNode&lt;MeshInstance3D&gt;("Character/Skeleton3D/Body").Skin);
+		material.BoneAnimationTexture = texture;
+
+		var multimesh = GetNode&lt;MultiMeshInstance3D&gt;("Crowd").Multimesh;
+		for (int i = 0; i &lt; multimesh.InstanceCount; i++)
+		{
+			multimesh.SetInstanceCustomData(i, texture.GetInstanceCustomData("idle", GD.Randf() * 10.0f));
+		}
+		[/csharp]
+		[/codeblocks]
+		[b]Note:[/b] Only bone tracks for position, rotation and scale are used. [SkeletonModifier3D]s, blend shapes and [AnimationTree]s have no effect. Only the first four bone weights of each vertex are used.
+		[b]Note:[/b] The bounds of the [MultiMesh] do not include the movement of the bones. If characters disappear at the edge of the screen, increase [member GeometryInstance3D.extra_cull_margin] or set [member MultiMesh.custom_aabb].
+		[b]Note:[/b] Every animation frame takes one row of the texture. Some mobile devices don't support textures with more than 4096 rows.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="bake">
+			<return type="int" enum="Error" />
+			<param index="0" name="skeleton" type="Skeleton3D" />
+			<param index="1" name="library" type="AnimationLibrary" />
+			<param index="2" name="skin" type="Skin" default="null" />
+			<param index="3" name="fps" type="float" default="30.0" />
+			<description>
+				Stores all animations of [param library], except for [code]RESET[/code], as they look on [param skeleton]. The [param skeleton] itself is not changed. Bones without a track stay in their rest pose.
+				[param skin] must be the [member MeshInstance3D.skin] that belongs to the mesh. If it is [code]null[/code], a skin is created from the rest poses, see [method Skeleton3D.create_skin_from_rest_transforms].
+				[param fps] is the number of frames that are stored for each second. When playing, the poses between two frames are interpolated, so fast movements need more frames than slow ones.
+			</description>
+		</method>
+		<method name="find_animation" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns the index of an animation, or [code]-1[/code] if there is no animation with this name.
+			</description>
+		</method>
+		<method name="get_animation_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the names of all stored animations, in the order of their indices.
+			</description>
+		</method>
+		<method name="get_instance_custom_data" qualifiers="const">
+			<return type="Color" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="time_offset" type="float" default="0.0" />
+			<param index="2" name="speed" type="float" default="1.0" />
+			<param index="3" name="blend_name" type="String" default="&quot;&quot;" />
+			<param index="4" name="blend_amount" type="float" default="0.0" />
+			<description>
+				Returns the value for [method MultiMesh.set_instance_custom_data] that makes an instance play the animation [param name].
+				The time in the animation is the shader's [code]TIME[/code] multiplied by [param speed], plus [param time_offset] in seconds. To control the time from a script instead, for example for an animation that is played once, set [param speed] to [code]0.0[/code] and pass the time as [param time_offset].
+				If [param blend_amount] is above [code]0.0[/code], the animation [param blend_name] is mixed in, up to [code]1.0[/code] where only that animation is visible. Both animations use the same time.
+				The value consists of the index of the animation, the time offset, the speed, and the index of the second animation plus the blend amount.
+				[b]Note:[/b] The Compatibility renderer stores custom data with half precision. Keep [param time_offset] small there, and use the first 32 animations for [param blend_name].
+			</description>
+		</method>
+	</methods>
+</class>

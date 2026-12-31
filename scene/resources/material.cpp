@@ -593,6 +593,8 @@ void BaseMaterial3D::init_shaders() {
 	shader_names->particles_anim_h_frames = "particles_anim_h_frames";
 	shader_names->particles_anim_v_frames = "particles_anim_v_frames";
 	shader_names->particles_anim_loop = "particles_anim_loop";
+
+	shader_names->bone_animation_texture = "bone_animation_texture";
 	shader_names->heightmap_min_layers = "heightmap_min_layers";
 	shader_names->heightmap_max_layers = "heightmap_max_layers";
 	shader_names->heightmap_flip = "heightmap_flip";
@@ -1206,9 +1208,68 @@ uniform vec3 uv2_offset;
 		code += "uniform float fov_override : hint_range(1.0, 179.0, 0.1);\n";
 	}
 
+	if (bone_animation_texture.is_valid()) {
+		code += R"(
+uniform sampler2D bone_animation_texture : filter_nearest, repeat_disable, hint_default_black;
+
+// Adds up the bone matrices of an animation. The rows of a bone's matrix are three texels next to each other. See BoneAnimationTexture.
+void add_bone_animation(int animation, float time, float animation_weight, uvec4 bones, vec4 weights, inout vec4 matrix_x, inout vec4 matrix_y, inout vec4 matrix_z) {
+	// The first row, the number of frames (negative if the animation does not loop) and the frames per second.
+	vec4 info = texelFetch(bone_animation_texture, ivec2(animation, 0), 0);
+	bool loop = info.y > 0.0;
+	int last_frame = int(abs(info.y)) - 1;
+	float frame = time * info.z;
+	frame = loop ? mod(frame, info.y) : clamp(frame, 0.0, float(last_frame));
+	int frame_from = min(int(frame), last_frame);
+	int frame_to = frame_from < last_frame ? frame_from + 1 : (loop ? 0 : last_frame);
+	float weight_to = frame - float(frame_from);
+
+	for (int i = 0; i < 4; i++) {
+		if (weights[i] > 0.0) {
+			ivec2 from = ivec2(int(bones[i]) * 3, int(info.x) + frame_from);
+			ivec2 to = ivec2(from.x, int(info.x) + frame_to);
+			float weight = weights[i] * animation_weight;
+			matrix_x += mix(texelFetch(bone_animation_texture, from, 0), texelFetch(bone_animation_texture, to, 0), weight_to) * weight;
+			matrix_y += mix(texelFetch(bone_animation_texture, from + ivec2(1, 0), 0), texelFetch(bone_animation_texture, to + ivec2(1, 0), 0), weight_to) * weight;
+			matrix_z += mix(texelFetch(bone_animation_texture, from + ivec2(2, 0), 0), texelFetch(bone_animation_texture, to + ivec2(2, 0), 0), weight_to) * weight;
+		}
+	}
+}
+)";
+	}
+
 	// Generate vertex shader.
 	code += R"(
 void vertex() {)";
+
+	if (bone_animation_texture.is_valid()) {
+		code += R"(
+	// Bone Animation: Enabled
+	// INSTANCE_CUSTOM holds the animation, the time offset, the speed, and a second animation plus its blend amount.
+	float bone_weight_sum = dot(BONE_WEIGHTS, vec4(1.0));
+	if (bone_weight_sum > 0.0) {
+		vec4 bone_weights = BONE_WEIGHTS / bone_weight_sum;
+		float bone_time = TIME * INSTANCE_CUSTOM.z + INSTANCE_CUSTOM.y;
+		float bone_blend = fract(INSTANCE_CUSTOM.w);
+		vec4 bone_x = vec4(0.0);
+		vec4 bone_y = vec4(0.0);
+		vec4 bone_z = vec4(0.0);
+		add_bone_animation(int(INSTANCE_CUSTOM.x), bone_time, 1.0 - bone_blend, BONE_INDICES, bone_weights, bone_x, bone_y, bone_z);
+		if (bone_blend > 0.0) {
+			add_bone_animation(int(INSTANCE_CUSTOM.w), bone_time, bone_blend, BONE_INDICES, bone_weights, bone_x, bone_y, bone_z);
+		}
+
+		VERTEX = vec3(dot(bone_x, vec4(VERTEX, 1.0)), dot(bone_y, vec4(VERTEX, 1.0)), dot(bone_z, vec4(VERTEX, 1.0)));
+		NORMAL = normalize(vec3(dot(bone_x.xyz, NORMAL), dot(bone_y.xyz, NORMAL), dot(bone_z.xyz, NORMAL)));
+)";
+		// Only write the tangent if it is used, as this makes the renderer read and interpolate it.
+		if (features[FEATURE_NORMAL_MAPPING] || features[FEATURE_BENT_NORMAL_MAPPING] || features[FEATURE_HEIGHT_MAPPING] || features[FEATURE_ANISOTROPY] || features[FEATURE_DETAIL] || specular_mode == SPECULAR_HAIR) {
+			code += R"(		TANGENT = normalize(vec3(dot(bone_x.xyz, TANGENT), dot(bone_y.xyz, TANGENT), dot(bone_z.xyz, TANGENT)));
+		BINORMAL = normalize(vec3(dot(bone_x.xyz, BINORMAL), dot(bone_y.xyz, BINORMAL), dot(bone_z.xyz, BINORMAL)));
+)";
+		}
+		code += "	}\n";
+	}
 
 	if (flags[FLAG_SRGB_VERTEX_COLOR]) {
 		code += R"(
@@ -2955,6 +3016,17 @@ bool BaseMaterial3D::get_particles_anim_loop() const {
 	return particles_anim_loop;
 }
 
+void BaseMaterial3D::set_bone_animation_texture(const Ref<Texture2D> &p_texture) {
+	bone_animation_texture = p_texture;
+	Variant rid = p_texture.is_valid() ? Variant(p_texture->get_rid()) : Variant();
+	_material_set_param(shader_names->bone_animation_texture, rid);
+	_queue_shader_change();
+}
+
+Ref<Texture2D> BaseMaterial3D::get_bone_animation_texture() const {
+	return bone_animation_texture;
+}
+
 void BaseMaterial3D::set_heightmap_deep_parallax(bool p_enable) {
 	deep_parallax = p_enable;
 	_queue_shader_change();
@@ -3602,6 +3674,9 @@ void BaseMaterial3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_particles_anim_loop", "loop"), &BaseMaterial3D::set_particles_anim_loop);
 	ClassDB::bind_method(D_METHOD("get_particles_anim_loop"), &BaseMaterial3D::get_particles_anim_loop);
 
+	ClassDB::bind_method(D_METHOD("set_bone_animation_texture", "texture"), &BaseMaterial3D::set_bone_animation_texture);
+	ClassDB::bind_method(D_METHOD("get_bone_animation_texture"), &BaseMaterial3D::get_bone_animation_texture);
+
 	ClassDB::bind_method(D_METHOD("set_heightmap_deep_parallax", "enable"), &BaseMaterial3D::set_heightmap_deep_parallax);
 	ClassDB::bind_method(D_METHOD("is_heightmap_deep_parallax_enabled"), &BaseMaterial3D::is_heightmap_deep_parallax_enabled);
 
@@ -3860,6 +3935,9 @@ void BaseMaterial3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "particles_anim_h_frames", PROPERTY_HINT_RANGE, "1,128,1"), "set_particles_anim_h_frames", "get_particles_anim_h_frames");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "particles_anim_v_frames", PROPERTY_HINT_RANGE, "1,128,1"), "set_particles_anim_v_frames", "get_particles_anim_v_frames");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "particles_anim_loop"), "set_particles_anim_loop", "get_particles_anim_loop");
+
+	ADD_GROUP("Bone Animation", "bone_animation_");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "bone_animation_texture", PROPERTY_HINT_RESOURCE_TYPE, "BoneAnimationTexture"), "set_bone_animation_texture", "get_bone_animation_texture");
 
 	ADD_GROUP("Grow", "grow_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "grow", PROPERTY_HINT_GROUP_ENABLE), "set_grow_enabled", "is_grow_enabled");

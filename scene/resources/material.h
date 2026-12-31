@@ -390,6 +390,7 @@ private:
 		uint64_t grow : 1;
 		uint64_t proximity_fade : 1;
 		uint64_t orm : 1;
+		uint64_t bone_animation : 1;
 
 		// flag bitfield
 		uint32_t feature_mask;
@@ -444,6 +445,7 @@ private:
 		mk.emission_op = emission_op;
 		mk.alpha_antialiasing_mode = alpha_antialiasing_mode;
 		mk.orm = orm;
+		mk.bone_animation = bone_animation_texture.is_valid();
 
 		mk.stencil_mode = stencil_mode;
 		mk.stencil_flags = stencil_flags;
@@ -496,6 +498,8 @@ private:
 		StringName particles_anim_h_frames;
 		StringName particles_anim_v_frames;
 		StringName particles_anim_loop;
+
+		StringName bone_animation_texture;
 		StringName heightmap_min_layers;
 		StringName heightmap_max_layers;
 		StringName heightmap_flip;
@@ -576,6 +580,8 @@ private:
 	int particles_anim_h_frames = 0;
 	int particles_anim_v_frames = 0;
 	bool particles_anim_loop = false;
+
+	Ref<Texture2D> bone_animation_texture;
 	Transparency transparency = TRANSPARENCY_DISABLED;
 	ShadingMode shading_mode = SHADING_MODE_PER_PIXEL;
 
@@ -820,6 +826,9 @@ public:
 
 	void set_particles_anim_loop(bool p_loop);
 	bool get_particles_anim_loop() const;
+
+	void set_bone_animation_texture(const Ref<Texture2D> &p_texture);
+	Ref<Texture2D> get_bone_animation_texture() const;
 
 	void set_grow_enabled(bool p_enable);
 	bool is_grow_enabled() const;
