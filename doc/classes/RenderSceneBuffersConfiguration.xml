@@ -30,6 +30,9 @@
 		<member name="screen_space_aa" type="int" setter="set_screen_space_aa" getter="get_screen_space_aa" enum="RenderingServer.ViewportScreenSpaceAA" default="0">
 			The requested screen space AA applied in post processing.
 		</member>
+		<member name="sharpen_intensity" type="float" setter="set_sharpen_intensity" getter="get_sharpen_intensity" default="0.0">
+			How strongly the 3D image is sharpened, or [code]0.0[/code] if sharpening is disabled.
+		</member>
 		<member name="target_size" type="Vector2i" setter="set_target_size" getter="get_target_size" default="Vector2i(0, 0)">
 			The target (upscale) size if scaling is used.
 		</member>

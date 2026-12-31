@@ -445,6 +445,11 @@
 		<member name="sdf_scale" type="int" setter="set_sdf_scale" getter="get_sdf_scale" enum="Viewport.SDFScale" default="1">
 			The resolution scale to use for the 2D signed distance field. Higher values lead to a more precise and more stable signed distance field as the camera moves, at the cost of performance.
 		</member>
+		<member name="sharpen_intensity" type="float" setter="set_sharpen_intensity" getter="get_sharpen_intensity" default="0.0">
+			How strongly the 3D image is sharpened, from [code]0.0[/code] (disabled) to [code]1.0[/code] (sharpest). This can be used to counteract the blurriness caused by [member use_taa] and [member screen_space_aa]. 2D rendering is not affected.
+			To control this property on the root viewport, set the [member ProjectSettings.rendering/anti_aliasing/quality/sharpen_intensity] project setting.
+			[b]Note:[/b] Sharpening is only supported in the Forward+ rendering method, not Mobile or Compatibility. It has no effect with the FSR and MetalFX scaling modes, which do their own sharpening.
+		</member>
 		<member name="snap_2d_transforms_to_pixel" type="bool" setter="set_snap_2d_transforms_to_pixel" getter="is_snap_2d_transforms_to_pixel_enabled" default="false">
 			If [code]true[/code], [CanvasItem] nodes will internally snap to full pixels. Their position can still be sub-pixel, but the decimals will not have effect. This can lead to a crisper appearance at the cost of less smooth movement, especially when [Camera2D] smoothing is enabled.
 		</member>

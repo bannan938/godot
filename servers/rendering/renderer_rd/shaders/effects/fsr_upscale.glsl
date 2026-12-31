@@ -136,13 +136,13 @@ void fsr_rcas_pass(AU2 pos) {
 
 	AH3 Gamma2Color = AH3(0, 0, 0);
 	FsrRcasH(Gamma2Color.r, Gamma2Color.g, Gamma2Color.b, pos, Const0);
-	imageStore(fsr_image, ASU2(pos), AH4(Gamma2Color, 1));
+	imageStore(fsr_image, ASU2(pos), AH4(Gamma2Color, texelFetch(source_image, ASU2(pos), 0).a));
 
 #else
 
 	AF3 Gamma2Color = AF3(0, 0, 0);
 	FsrRcasF(Gamma2Color.r, Gamma2Color.g, Gamma2Color.b, pos, Const0);
-	imageStore(fsr_image, ASU2(pos), AF4(Gamma2Color, 1));
+	imageStore(fsr_image, ASU2(pos), AF4(Gamma2Color, texelFetch(source_image, ASU2(pos), 0).a));
 
 #endif
 }

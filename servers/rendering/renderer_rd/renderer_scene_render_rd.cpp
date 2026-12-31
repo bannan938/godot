@@ -484,8 +484,11 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 
 	bool use_fxaa = rb->get_screen_space_aa() == RSE::VIEWPORT_SCREEN_SPACE_AA_FXAA;
 	bool use_smaa = smaa && rb->get_screen_space_aa() == RSE::VIEWPORT_SCREEN_SPACE_AA_SMAA;
+	// FSR and MetalFX sharpen the image themselves.
+	bool use_sharpening = fsr && can_use_effects && rb->get_sharpen_intensity() > 0.0 && !spatial_upscaler && RSE::scaling_3d_mode_type(scale_mode) != RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL;
 	// If doing bilinear or nearest scaling + FXAA / SMAA, the framebuffer must be scaled in a framebuffer copy after AA is applied.
-	bool using_scaling_pass = spatial_upscaler || ((use_fxaa || use_smaa) && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_NEAREST));
+	// Sharpening needs the finished image as input as well.
+	bool using_scaling_pass = spatial_upscaler || use_sharpening || ((use_fxaa || use_smaa) && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_NEAREST));
 
 	RID render_target = rb->get_render_target();
 	RID color_texture = use_upscaled_texture ? rb->get_upscaled_texture() : rb->get_internal_texture();
@@ -873,11 +876,11 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 
 				spatial_upscaler->process(rb, source_texture, dest_texture);
 			}
-		} else {
+		} else if (!use_sharpening || color_size != target_size) {
 			// If no spatial upscaler is set, we are using bilinear or nearest filtering for scaling.
 			// This is only necessary if screen-space antialiasing is active, otherwise this happens automatically during tonemapping.
 			RID source_texture = rb->get_texture(use_smaa ? SNAME("SMAA") : SNAME("Tonemapper"), SNAME("destination"));
-			RID dest_texture = texture_storage->render_target_get_rd_texture(render_target);
+			RID dest_texture = use_sharpening ? rb->create_texture(SNAME("Sharpening"), SNAME("source"), rb->get_base_data_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, target_size, 0, 1, true, true) : texture_storage->render_target_get_rd_texture(render_target);
 
 			// Create an explicit pass, since the automatic pass in "framebuffer_create" can incorrectly put the texture as a resolve attachment.
 			RD::FramebufferPass pass;
@@ -885,6 +888,21 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 
 			RID dest_fb = FramebufferCacheRD::get_singleton()->get_cache_multipass(Vector<RID>{ dest_texture }, Vector<RD::FramebufferPass>{ pass }, rb->get_view_count());
 			copy_effects->copy_to_fb_rect(source_texture, dest_fb, Rect2i(Point2i(), rb->get_target_size()), false, false, false, false, RID(), rb->get_view_count() > 1, false, false, false, Rect2(), 1.0, scale_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
+		}
+
+		if (use_sharpening) {
+			RENDER_TIMESTAMP("Sharpening");
+
+			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
+				RID source_texture;
+				if (color_size != target_size) {
+					source_texture = rb->get_texture_slice(SNAME("Sharpening"), SNAME("source"), v, 0);
+				} else {
+					source_texture = rb->get_texture_slice(use_smaa ? SNAME("SMAA") : SNAME("Tonemapper"), SNAME("destination"), v, 0);
+				}
+
+				fsr->sharpen(source_texture, texture_storage->render_target_get_rd_texture_slice(render_target, v), target_size, rb->get_sharpen_intensity());
+			}
 		}
 
 		if (dest_is_msaa_2d) {

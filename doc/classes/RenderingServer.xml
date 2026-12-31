@@ -4465,6 +4465,14 @@
 				Sets the viewport's 2D signed distance field [member ProjectSettings.rendering/2d/sdf/oversize] and [member ProjectSettings.rendering/2d/sdf/scale]. This is used when sampling the signed distance field in [CanvasItem] shaders as well as [GPUParticles2D] collision. This is [i]not[/i] used by SDFGI in 3D rendering.
 			</description>
 		</method>
+		<method name="viewport_set_sharpen_intensity">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="intensity" type="float" />
+			<description>
+				Sets how strongly the viewport's 3D image is sharpened, from [code]0.0[/code] (disabled) to [code]1.0[/code] (sharpest). See also [member Viewport.sharpen_intensity].
+			</description>
+		</method>
 		<method name="viewport_set_size">
 			<return type="void" />
 			<param index="0" name="viewport" type="RID" />

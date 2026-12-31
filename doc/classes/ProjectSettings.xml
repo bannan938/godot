@@ -2906,6 +2906,11 @@
 			[b]Note:[/b] Screen-space antialiasing is only supported in the Forward+ and Mobile rendering methods, not Compatibility.
 			[b]Note:[/b] This property is only read when the project starts. To set the screen-space antialiasing mode at runtime, set [member Viewport.screen_space_aa] on the root [Viewport] instead, or use [method RenderingServer.viewport_set_screen_space_aa].
 		</member>
+		<member name="rendering/anti_aliasing/quality/sharpen_intensity" type="float" setter="" getter="" default="0.0">
+			Sets how strongly the 3D image of the default screen [Viewport] is sharpened. Values go from [code]0.0[/code] (disabled) to [code]1.0[/code] (sharpest). This can be used to counteract the blurriness caused by TAA and screen-space antialiasing.
+			[b]Note:[/b] Sharpening is only supported in the Forward+ rendering method, not Mobile or Compatibility. It has no effect with the FSR and MetalFX scaling modes, which do their own sharpening.
+			[b]Note:[/b] This property is only read when the project starts. To set the intensity at runtime, set [member Viewport.sharpen_intensity] on the root [Viewport] instead, or use [method RenderingServer.viewport_set_sharpen_intensity].
+		</member>
 		<member name="rendering/anti_aliasing/quality/smaa_edge_detection_threshold" type="float" setter="" getter="" default="0.05">
 			Sets the sensitivity to edges when using SMAA for antialiasing. Lower values will catch more edges, at a potentially higher performance cost.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this setting at run-time.

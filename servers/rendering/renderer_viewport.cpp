@@ -313,6 +313,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			rb_config.set_msaa_3d(msaa_3d);
 			rb_config.set_screen_space_aa(p_viewport->screen_space_aa);
 			rb_config.set_fsr_sharpness(p_viewport->fsr_sharpness);
+			rb_config.set_sharpen_intensity(p_viewport->sharpen_intensity);
 			rb_config.set_texture_mipmap_bias(texture_mipmap_bias);
 			rb_config.set_anisotropic_filtering_level(p_viewport->anisotropic_filtering_level);
 			rb_config.set_use_taa(use_taa);
@@ -1506,6 +1507,18 @@ void RendererViewport::viewport_set_use_taa(RID p_viewport, bool p_use_taa) {
 		num_viewports_with_motion_vectors += motion_vectors_after ? 1 : -1;
 	}
 
+	_configure_3d_render_buffers(viewport);
+}
+
+void RendererViewport::viewport_set_sharpen_intensity(RID p_viewport, float p_intensity) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	p_intensity = CLAMP(p_intensity, 0.0f, 1.0f);
+	if (viewport->sharpen_intensity == p_intensity) {
+		return;
+	}
+	viewport->sharpen_intensity = p_intensity;
 	_configure_3d_render_buffers(viewport);
 }
 

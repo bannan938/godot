@@ -329,6 +329,7 @@ private:
 	float texture_mipmap_bias = 0.0f;
 	AnisotropicFiltering anisotropic_filtering_level = ANISOTROPY_4X;
 	bool use_debanding = false;
+	float sharpen_intensity = 0.0f;
 	float mesh_lod_threshold = 1.0;
 	bool use_occlusion_culling = false;
 
@@ -618,6 +619,9 @@ public:
 
 	void set_anisotropic_filtering_level(AnisotropicFiltering p_anisotropic_filtering_level);
 	AnisotropicFiltering get_anisotropic_filtering_level() const;
+
+	void set_sharpen_intensity(float p_sharpen_intensity);
+	float get_sharpen_intensity() const;
 
 	void set_use_debanding(bool p_use_debanding);
 	bool is_using_debanding() const;
