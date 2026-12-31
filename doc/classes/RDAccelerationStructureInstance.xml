@@ -17,6 +17,7 @@
 		</member>
 		<member name="hit_sbt_range" type="int" setter="set_hit_sbt_range" getter="get_hit_sbt_range" default="0">
 			Hit shader binding table range used for this instance, allocated using the [method RenderingDevice.hit_sbt_range_alloc] method.
+			This can be left at [code]0[/code] if the TLAS is only traced with ray queries, which don't run hit shaders. A TLAS that is traced with a raytracing pipeline needs a range for every instance.
 		</member>
 		<member name="id" type="int" setter="set_id" getter="get_id" default="0">
 			Custom instance ID that can be accessed in GLSL using [code]gl_InstanceCustomIndexEXT[/code].
