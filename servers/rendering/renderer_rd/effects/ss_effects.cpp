@@ -1185,12 +1185,13 @@ void SSEffects::gather_ssao(RD::ComputeListID p_compute_list, const RID *p_ao_sl
 }
 
 void SSEffects::ao_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, AORenderBuffers &p_ssao_buffers, const AOSettings &p_settings) {
-	if (p_ssao_buffers.half_size != ssao_half_size) {
+	if (p_ssao_buffers.half_size != ssao_half_size || p_ssao_buffers.type != ssao_type) {
 		p_render_buffers->clear_context(RB_SCOPE_SSAO);
 		p_render_buffers->clear_context(RB_SCOPE_GTAO);
 	}
 
 	p_ssao_buffers.half_size = ssao_half_size;
+	p_ssao_buffers.type = ssao_type;
 	if (ssao_half_size) {
 		p_ssao_buffers.buffer_width = (p_settings.full_screen_size.x + 3) / 4;
 		p_ssao_buffers.buffer_height = (p_settings.full_screen_size.y + 3) / 4;
