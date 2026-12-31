@@ -29,6 +29,9 @@ public partial struct Variant : IDisposable
 
         ~Disposer()
         {
+            if (DisposablesTracker.IsShutDown)
+                return;
+
             Dispose(false);
         }
 
