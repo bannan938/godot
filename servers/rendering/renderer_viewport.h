@@ -32,6 +32,7 @@
 
 #include "core/templates/rid_owner.h"
 #include "servers/display/display_server_enums.h"
+#include "servers/rendering/dynamic_scaling_3d.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -58,6 +59,10 @@ public:
 		RSE::ViewportScaling3DMode scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
 		float scaling_3d_scale = 1.0;
 		bool scaling_3d_dynamic = false;
+		float scaling_3d_dynamic_target_gpu_time = 0.0f; // In milliseconds. The scale is not chosen automatically at 0.
+		float scaling_3d_dynamic_min_scale = 0.5f;
+		bool scaling_3d_dynamic_automatic = false; // Set when the render buffers are configured.
+		DynamicScaling3D scaling_3d_dynamic_control;
 		float fsr_sharpness = 0.2f;
 		float sharpen_intensity = 0.0f;
 		float texture_mipmap_bias = 0.0f;
@@ -237,6 +242,9 @@ public:
 	void viewport_set_scaling_3d_mode(RID p_viewport, RSE::ViewportScaling3DMode p_mode);
 	void viewport_set_scaling_3d_scale(RID p_viewport, float p_scaling_3d_scale);
 	void viewport_set_scaling_3d_dynamic(RID p_viewport, bool p_enabled);
+	void viewport_set_scaling_3d_dynamic_target_gpu_time(RID p_viewport, float p_time);
+	void viewport_set_scaling_3d_dynamic_min_scale(RID p_viewport, float p_min_scale);
+	float viewport_get_scaling_3d_dynamic_scale(RID p_viewport) const;
 	void viewport_set_fsr_sharpness(RID p_viewport, float p_sharpness);
 	void viewport_set_texture_mipmap_bias(RID p_viewport, float p_mipmap_bias);
 	void viewport_set_anisotropic_filtering_level(RID p_viewport, RSE::ViewportAnisotropicFiltering p_anisotropic_filtering_level);
