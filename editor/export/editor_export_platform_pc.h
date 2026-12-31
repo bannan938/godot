@@ -46,6 +46,7 @@ private:
 
 	Error _unzip_debugsymbols(Ref<DirAccess> &p_da, const String &p_path, const String &p_symbols_path, const String &p_zip_path);
 	bool _copy_debugsymbols(Ref<DirAccess> &p_da, const String &p_path, const String &p_symbols_path, Error &r_err);
+	void _copy_fsr4_files(const Ref<EditorExportPreset> &p_preset, const String &p_source_dir, const String &p_target_dir);
 
 public:
 	virtual void get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const override;

@@ -9,6 +9,9 @@
 		<link title="Exporting for Linux">$DOCS_URL/tutorials/export/exporting_for_linux.html</link>
 	</tutorials>
 	<members>
+		<member name="application/export_fsr4" type="int" setter="" getter="">
+			If set to [code]1[/code], the files for FSR 4 are exported with the exported application, together with their licenses. If set to [code]0[/code], they are exported only if [member ProjectSettings.rendering/scaling_3d/mode] is set to FSR 4. Use [code]1[/code] if the project selects FSR 4 only while it runs. The files are taken from the [code]fsr4[/code] folder next to the export template. Without them, the exported application uses FSR 2 instead. Only used if [member binary_format/architecture] is [code]x86_64[/code].
+		</member>
 		<member name="binary_format/architecture" type="String" setter="" getter="">
 			Application executable architecture.
 			Supported architectures: [code]x86_32[/code], [code]x86_64[/code], [code]arm64[/code], [code]arm32[/code], [code]rv64[/code], [code]ppc64[/code], and [code]loongarch64[/code].

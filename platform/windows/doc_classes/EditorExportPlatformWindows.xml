@@ -28,6 +28,9 @@
 		<member name="application/export_d3d12" type="int" setter="" getter="">
 			If set to [code]1[/code], the Direct3D 12 runtime libraries (Agility SDK, PIX) are exported with the exported application. If set to [code]0[/code], Direct3D 12 libraries are exported only if [member ProjectSettings.rendering/rendering_device/driver] is set to [code]"d3d12"[/code].
 		</member>
+		<member name="application/export_fsr4" type="int" setter="" getter="">
+			If set to [code]1[/code], the files for FSR 4 are exported with the exported application, together with their licenses. If set to [code]0[/code], they are exported only if [member ProjectSettings.rendering/scaling_3d/mode] is set to FSR 4. Use [code]1[/code] if the project selects FSR 4 only while it runs. The files are taken from the [code]fsr4[/code] folder next to the export template. Without them, the exported application uses FSR 2 instead. Only used if [member binary_format/architecture] is [code]x86_64[/code].
+		</member>
 		<member name="application/file_description" type="String" setter="" getter="">
 			File description to be presented to users. Required. See [url=https://learn.microsoft.com/en-us/windows/win32/menurc/stringfileinfo-block]StringFileInfo[/url].
 		</member>
