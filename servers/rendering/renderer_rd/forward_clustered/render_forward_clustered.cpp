@@ -366,7 +366,17 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 	bool should_request_redraw = false;
 
-	for (uint32_t i = p_from_element; i < p_to_element; i++) {
+	// When a pipeline must be compiled before drawing, the rest of the list is searched for more of them first, so that
+	// they are all compiled at the same time. Drawing continues with the first missing one after that.
+	bool compiling_ahead = false;
+	uint32_t first_missing = UINT32_MAX;
+
+	for (uint32_t i = p_from_element; i < p_to_element || compiling_ahead; i++) {
+		if (i >= p_to_element) {
+			compiling_ahead = false;
+			i = first_missing;
+		}
+
 		const GeometryInstanceSurfaceDataCache *surf = p_params->elements[i];
 		const RenderElementInfo &element_info = p_params->element_info[i];
 
@@ -547,6 +557,22 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			}
 
 			pipeline_hash = pipeline_key.hash();
+
+			if (pipeline_key.ubershader && first_missing == UINT32_MAX && !shader->pipeline_hash_map.has_pipeline(pipeline_hash)) {
+				compiling_ahead = true;
+				first_missing = i;
+			}
+
+			if (compiling_ahead) {
+				if (shader->pipeline_hash_map.has_pipeline(pipeline_hash)) {
+					break;
+				}
+				if (pipeline_key.ubershader) {
+					shader->pipeline_hash_map.compile_pipeline(pipeline_key, pipeline_hash, RSE::PIPELINE_SOURCE_DRAW, true);
+				}
+				pipeline_key.ubershader++;
+				continue;
+			}
 
 			if (shader != prev_shader || pipeline_hash != prev_pipeline_hash) {
 				RSE::PipelineSource pipeline_source = pipeline_key.ubershader ? RSE::PIPELINE_SOURCE_DRAW : RSE::PIPELINE_SOURCE_SPECIALIZATION;
