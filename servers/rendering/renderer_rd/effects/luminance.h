@@ -100,6 +100,8 @@ public:
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override;
 		virtual void free_data() override;
 
+		~LuminanceBuffers();
+
 		void set_prefer_raster_effects(bool p_prefer_raster_effects);
 	};
 

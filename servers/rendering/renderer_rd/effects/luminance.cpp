@@ -113,8 +113,11 @@ void Luminance::LuminanceBuffers::configure(RenderSceneBuffersRD *p_render_buffe
 		reduce.push_back(texture);
 
 		if (final) {
-			current = RD::get_singleton()->texture_create(tf, RD::TextureView());
-			RD::get_singleton()->texture_clear(current, Color(0.0, 0.0, 0.0), 0u, 1u, 0u, 1u);
+			// The current luminance is kept when the buffers are configured again, so that the exposure does not start from black.
+			if (current.is_null()) {
+				current = RD::get_singleton()->texture_create(tf, RD::TextureView());
+				RD::get_singleton()->texture_clear(current, Color(0.0, 0.0, 0.0), 0u, 1u, 0u, 1u);
+			}
 			break;
 		}
 	}
@@ -125,10 +128,11 @@ void Luminance::LuminanceBuffers::free_data() {
 		RD::get_singleton()->free_rid(reduce[i]);
 	}
 	reduce.clear();
+}
 
+Luminance::LuminanceBuffers::~LuminanceBuffers() {
 	if (current.is_valid()) {
 		RD::get_singleton()->free_rid(current);
-		current = RID();
 	}
 }
 
