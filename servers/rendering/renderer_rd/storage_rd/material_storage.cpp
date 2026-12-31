@@ -658,7 +658,8 @@ RD::PipelineColorBlendState::Attachment MaterialStorage::ShaderData::blend_mode_
 	RD::PipelineColorBlendState::Attachment attachment;
 
 	switch (p_mode) {
-		case BLEND_MODE_MIX: {
+		case BLEND_MODE_MIX:
+		case BLEND_MODE_OIT: {
 			attachment.enable_blend = true;
 			attachment.alpha_blend_op = RD::BLEND_OP_ADD;
 			attachment.color_blend_op = RD::BLEND_OP_ADD;
@@ -724,6 +725,7 @@ RD::PipelineColorBlendState::Attachment MaterialStorage::ShaderData::blend_mode_
 bool MaterialStorage::ShaderData::blend_mode_uses_blend_alpha(BlendMode p_mode) {
 	switch (p_mode) {
 		case BLEND_MODE_MIX:
+		case BLEND_MODE_OIT:
 			return false;
 		case BLEND_MODE_ADD:
 			return true;

@@ -102,6 +102,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.render_mode_values["blend_sub"] = Pair<int *, int>(&blend_mode, BLEND_MODE_SUB);
 	actions.render_mode_values["blend_mul"] = Pair<int *, int>(&blend_mode, BLEND_MODE_MUL);
 	actions.render_mode_values["blend_premul_alpha"] = Pair<int *, int>(&blend_mode, BLEND_MODE_PREMULTIPLIED_ALPHA);
+	actions.render_mode_values["blend_oit"] = Pair<int *, int>(&blend_mode, BLEND_MODE_OIT);
 
 	actions.render_mode_values["alpha_to_coverage"] = Pair<int *, int>(&alpha_antialiasing_mode, ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE);
 	actions.render_mode_values["alpha_to_coverage_and_one"] = Pair<int *, int>(&alpha_antialiasing_mode, ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE_AND_TO_ONE);
@@ -319,6 +320,10 @@ uint16_t SceneShaderForwardClustered::ShaderData::_get_shader_version(PipelineVe
 				shader_flags |= SHADER_COLOR_PASS_FLAG_MULTIVIEW;
 			}
 
+			if (p_color_pass_flags & PIPELINE_COLOR_PASS_FLAG_OIT) {
+				shader_flags |= SHADER_COLOR_PASS_FLAG_OIT;
+			}
+
 			return ShaderVersion::SHADER_VERSION_COLOR_PASS * 2 + shader_flags;
 		} break;
 		default: {
@@ -445,6 +450,28 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 
 			if (depth_draw == DEPTH_DRAW_OPAQUE) {
 				depth_stencil_state.enable_depth_write = false; //alpha does not draw depth
+			}
+
+			if (p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_OIT) {
+				// The first target adds up the weighted colors, the second multiplies how much of the background is left.
+				RD::PipelineColorBlendState::Attachment accum_attachment;
+				accum_attachment.enable_blend = true;
+				accum_attachment.src_color_blend_factor = RD::BLEND_FACTOR_ONE;
+				accum_attachment.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
+				accum_attachment.src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+				accum_attachment.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+
+				RD::PipelineColorBlendState::Attachment revealage_attachment;
+				revealage_attachment.enable_blend = true;
+				revealage_attachment.src_color_blend_factor = RD::BLEND_FACTOR_ZERO;
+				revealage_attachment.dst_color_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
+				revealage_attachment.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+				revealage_attachment.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+
+				blend_state.attachments = { accum_attachment, revealage_attachment };
+
+				// Writing depth would make the picture depend on the order again.
+				depth_stencil_state.enable_depth_write = false;
 			}
 		} else {
 			blend_state = blend_state_color_opaque;
@@ -665,6 +692,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 			"\n#define USE_LIGHTMAP\n", // SHADER_COLOR_PASS_FLAG_LIGHTMAP
 			"\n#define USE_MULTIVIEW\n", // SHADER_COLOR_PASS_FLAG_MULTIVIEW
 			"\n#define MOTION_VECTORS\n", // SHADER_COLOR_PASS_FLAG_MOTION_VECTORS
+			"\n#define MODE_OIT\n", // SHADER_COLOR_PASS_FLAG_OIT
 		};
 
 		for (int i = 0; i < SHADER_COLOR_PASS_FLAG_COUNT; i++) {
@@ -679,7 +707,13 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 			ShaderGroup group = SHADER_GROUP_BASE;
 			bool advanced_group = (i & SHADER_COLOR_PASS_FLAG_SEPARATE_SPECULAR) || (i & SHADER_COLOR_PASS_FLAG_LIGHTMAP) || (i & SHADER_COLOR_PASS_FLAG_MOTION_VECTORS);
 			bool multiview_group = i & SHADER_COLOR_PASS_FLAG_MULTIVIEW;
-			if (advanced_group && multiview_group) {
+			if (i & SHADER_COLOR_PASS_FLAG_OIT) {
+				if (i & (SHADER_COLOR_PASS_FLAG_SEPARATE_SPECULAR | SHADER_COLOR_PASS_FLAG_MOTION_VECTORS)) {
+					group = SHADER_GROUP_UNUSED;
+				} else {
+					group = multiview_group ? SHADER_GROUP_OIT_MULTIVIEW : SHADER_GROUP_OIT;
+				}
+			} else if (advanced_group && multiview_group) {
 				group = SHADER_GROUP_ADVANCED_MULTIVIEW;
 			} else if (advanced_group) {
 				group = SHADER_GROUP_ADVANCED;
@@ -877,6 +911,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 		actions.render_mode_defines["skip_vertex_transform"] = "#define SKIP_TRANSFORM_USED\n";
 		actions.render_mode_defines["world_vertex_coords"] = "#define VERTEX_WORLD_COORDS_USED\n";
 		actions.render_mode_defines["ensure_correct_normals"] = "#define ENSURE_CORRECT_NORMALS\n";
+		actions.render_mode_defines["blend_oit"] = "#define BLEND_OIT_USED\n";
 		actions.render_mode_defines["cull_front"] = "#define DO_SIDE_CHECK\n";
 		actions.render_mode_defines["cull_disabled"] = "#define DO_SIDE_CHECK\n";
 		actions.render_mode_defines["particle_trails"] = "#define USE_PARTICLE_TRAILS\n";
@@ -1054,6 +1089,13 @@ void SceneShaderForwardClustered::enable_advanced_shader_group(bool p_needs_mult
 	shader.enable_group(SHADER_GROUP_ADVANCED);
 }
 
+void SceneShaderForwardClustered::enable_oit_shader_group(bool p_needs_multiview) {
+	if (p_needs_multiview || RendererCompositorRD::get_singleton()->is_xr_enabled()) {
+		shader.enable_group(SHADER_GROUP_OIT_MULTIVIEW);
+	}
+	shader.enable_group(SHADER_GROUP_OIT);
+}
+
 bool SceneShaderForwardClustered::is_multiview_shader_group_enabled() const {
 	return shader.is_group_enabled(SHADER_GROUP_MULTIVIEW);
 }
@@ -1064,6 +1106,10 @@ bool SceneShaderForwardClustered::is_advanced_shader_group_enabled(bool p_multiv
 	} else {
 		return shader.is_group_enabled(SHADER_GROUP_ADVANCED);
 	}
+}
+
+bool SceneShaderForwardClustered::is_oit_shader_group_enabled(bool p_multiview) const {
+	return shader.is_group_enabled(p_multiview ? SHADER_GROUP_OIT_MULTIVIEW : SHADER_GROUP_OIT);
 }
 
 uint32_t SceneShaderForwardClustered::get_pipeline_compilations(RSE::PipelineSource p_source) {
