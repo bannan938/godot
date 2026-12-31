@@ -1702,7 +1702,7 @@ void RenderForwardClustered::raytracing_set_instances(const PagedArray<RenderGeo
 	raytracing_instances = p_instances;
 }
 
-bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForwardClustered> p_rb_data) {
+bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForwardClustered> p_rb_data, const Vector3 &p_camera_position) {
 	if (raytracing_instances == nullptr || p_rb_data.is_null()) {
 		return false;
 	}
@@ -1719,6 +1719,25 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 		for (uint32_t i = 0; i < (uint32_t)instances.size(); i++) {
 			const GeometryInstanceForwardClustered *inst = static_cast<const GeometryInstanceForwardClustered *>(instances[i]);
 			if (inst->data->base_type != RSE::INSTANCE_MESH) {
+				continue;
+			}
+
+			// An instance that fades, or that is made transparent, is drawn with the transparent surfaces, see _fill_render_list().
+			// Like those it is not there for rays from visible surfaces, but it still casts shadows.
+			uint32_t instance_mask = mask;
+			float fade_alpha = inst->force_alpha * inst->parent_fade_alpha;
+			if (inst->fade_near || inst->fade_far) {
+				const float fade_dist = inst->transformed_aabb.get_center().distance_to(p_camera_position);
+				if (inst->fade_far && fade_dist > inst->fade_far_begin) {
+					fade_alpha *= Math::smoothstep(0.0f, 1.0f, 1.0f - (fade_dist - inst->fade_far_begin) / (inst->fade_far_end - inst->fade_far_begin));
+				} else if (inst->fade_near && fade_dist < inst->fade_near_end) {
+					fade_alpha *= Math::smoothstep(0.0f, 1.0f, (fade_dist - inst->fade_near_begin) / (inst->fade_near_end - inst->fade_near_begin));
+				}
+			}
+			if (fade_alpha < FADE_ALPHA_PASS_THRESHOLD) {
+				instance_mask &= ~RAYTRACING_INSTANCE_MASK_VISIBLE;
+			}
+			if (instance_mask == 0) {
 				continue;
 			}
 
@@ -1739,10 +1758,7 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 				} else {
 					tlas_instance.blas = mesh_storage->mesh_surface_get_raytracing_blas(surf->surface);
 					if (mesh_storage->mesh_surface_get_format(surf->surface) & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
-						// Compressed positions are stored relative to the AABB of the surface.
-						const AABB aabb = mesh_storage->mesh_surface_get_aabb(surf->surface);
-						tlas_instance.transform.translate_local(aabb.position);
-						tlas_instance.transform.basis.scale_local(aabb.size);
+						tlas_instance.transform = RendererRD::MeshStorage::raytracing_get_compressed_surface_transform(inst->transform, mesh_storage->mesh_surface_get_aabb(surf->surface));
 					}
 				}
 				if (tlas_instance.blas.is_null()) {
@@ -1755,7 +1771,7 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 					continue;
 				}
 
-				tlas_instance.mask = uint8_t(mask);
+				tlas_instance.mask = uint8_t(instance_mask);
 				tlas_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
 				if (shader->uses_alpha_clip) {
 					// The shader that traces the rays looks up where the surface has holes.
@@ -2087,7 +2103,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 		// Hardware raytracing. The effects that trace rays share one acceleration structure, which is built here if one of them is used.
 		const bool want_raytraced_ao = p_use_ssao && _raytraced_ao_is_used(rb, p_render_data->environment);
-		const bool tlas_ready = (want_raytraced_ao || p_use_raytraced_shadows) && _raytracing_update_tlas(rb_data);
+		const bool tlas_ready = (want_raytraced_ao || p_use_raytraced_shadows) && _raytracing_update_tlas(rb_data, p_render_data->scene_data->cam_transform.origin);
 		use_raytraced_shadows = p_use_raytraced_shadows && tlas_ready;
 
 		// Raytraced ambient occlusion takes the place of SSAO. It falls back to SSAO if the acceleration structure can't be made.
