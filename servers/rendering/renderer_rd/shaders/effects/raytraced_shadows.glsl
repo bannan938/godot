@@ -1,0 +1,223 @@
+#[compute]
+
+#version 460
+
+#VERSION_DEFINES
+
+#extension GL_EXT_ray_query : require
+
+// Shadows of directional lights from hardware raytracing.
+// Each pixel sends rays from its surface towards each light. A light with a size gets rays to random points on its
+// disc, and the result is blended with the result of earlier frames, which is found by reprojecting the surface with
+// the previous camera. A light without a size needs one ray and no history.
+//
+// The soft shadows follow the idea of "Ray Traced Shadows: Maintaining Real-Time Frame Rates" by Boksansky, Wimmer
+// and Bittner (Ray Tracing Gems, 2019).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#define MAX_LIGHTS 4
+
+// Instances that cast shadows have this bit in their mask.
+#define CULL_MASK_SHADOW_CASTERS 0x02 // RendererSceneRender::RAYTRACING_INSTANCE_MASK_SHADOW_CASTER
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT tlas;
+layout(set = 0, binding = 1) uniform sampler2D source_depth;
+// The visibility of each light, 1 where the surface is lit.
+layout(set = 0, binding = 2) uniform sampler2D source_history;
+// r: distance to the camera (negative: no surface), g: number of frames in the history.
+layout(set = 0, binding = 3) uniform sampler2D source_history_surface;
+layout(rgba16f, set = 0, binding = 4) uniform restrict writeonly image2D dest_image;
+layout(rg16f, set = 0, binding = 5) uniform restrict writeonly image2D dest_surface;
+
+struct LightParams {
+	vec3 direction; // Towards the light.
+	float cone_radius;
+
+	float max_distance;
+	float ray_length;
+	float pad0;
+	float pad1;
+};
+
+layout(set = 0, binding = 6, std140) uniform Params {
+	mat4 inv_projection;
+	mat4 view_to_world;
+	mat4 prev_world_to_clip;
+
+	vec3 prev_camera_position;
+	float history_max;
+
+	ivec2 screen_size;
+	int ray_count;
+	uint frame;
+
+	uint light_count;
+	bool orthogonal;
+	uint pad0;
+	uint pad1;
+
+	LightParams lights[MAX_LIGHTS];
+}
+params;
+
+// Set 1 is kept free for the materials of surfaces with alpha scissor.
+
+#define M_TAU 6.28318530718
+
+vec3 view_position(ivec2 p_pos, float p_depth) {
+	vec2 uv = (vec2(p_pos) + 0.5) / vec2(params.screen_size);
+	vec4 view = params.inv_projection * vec4(uv * 2.0 - 1.0, p_depth, 1.0);
+	return view.xyz / view.w;
+}
+
+vec3 view_position(ivec2 p_pos) {
+	return view_position(p_pos, texelFetch(source_depth, clamp(p_pos, ivec2(0), params.screen_size - 1), 0).r);
+}
+
+uint hash(uint p_x) {
+	p_x ^= p_x >> 16;
+	p_x *= 0x7feb352dU;
+	p_x ^= p_x >> 15;
+	p_x *= 0x846ca68bU;
+	p_x ^= p_x >> 16;
+	return p_x;
+}
+
+// Returns 1 if nothing is between the origin and the light, otherwise 0.
+float trace_visibility(vec3 p_origin, vec3 p_direction, float p_length) {
+	rayQueryEXT ray_query;
+	rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsNoneEXT | gl_RayFlagsTerminateOnFirstHitEXT, CULL_MASK_SHADOW_CASTERS, p_origin, 0.0, p_direction, p_length);
+	while (rayQueryProceedEXT(ray_query)) {
+		// Only surfaces that are not opaque come here. This is the place to test their alpha and to confirm the
+		// hit if they are solid at this point. Until then they cast no shadow.
+	}
+	return rayQueryGetIntersectionTypeEXT(ray_query, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
+}
+
+void main() {
+	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pos, params.screen_size))) { //too large, do nothing
+		return;
+	}
+
+	float depth = texelFetch(source_depth, pos, 0).r;
+	if (depth <= 0.0) {
+		// Sky.
+		imageStore(dest_image, pos, vec4(1.0));
+		imageStore(dest_surface, pos, vec4(-1.0, 0.0, 0.0, 0.0));
+		return;
+	}
+
+	vec3 view_pos = view_position(pos, depth);
+	float view_distance = length(view_pos);
+
+	// The normal of the geometry, from the depth buffer. For each axis the neighbor that is closer in depth is used,
+	// so that the normal doesn't bend at the edges of objects.
+	vec3 left = view_position(pos + ivec2(-1, 0)) - view_pos;
+	vec3 right = view_position(pos + ivec2(1, 0)) - view_pos;
+	vec3 up = view_position(pos + ivec2(0, -1)) - view_pos;
+	vec3 down = view_position(pos + ivec2(0, 1)) - view_pos;
+	vec3 dx = abs(left.z) < abs(right.z) ? -left : right;
+	vec3 dy = abs(up.z) < abs(down.z) ? -up : down;
+	vec3 geometry_normal_view = normalize(cross(dy, dx));
+	// The normal points to the camera. With an orthogonal camera all pixels look along the same direction.
+	if (dot(geometry_normal_view, params.orthogonal ? vec3(0.0, 0.0, -1.0) : view_pos) > 0.0) {
+		geometry_normal_view = -geometry_normal_view;
+	}
+
+	vec3 world_pos = (params.view_to_world * vec4(view_pos, 1.0)).xyz;
+	vec3 geometry_normal = mat3(params.view_to_world) * geometry_normal_view;
+
+	// History.
+	vec4 history_visibility = vec4(0.0);
+	float history_length = 0.0;
+	{
+		vec4 prev_clip = params.prev_world_to_clip * vec4(world_pos, 1.0);
+		if (params.history_max > 0.0 && prev_clip.w > 0.0) {
+			vec2 prev_pixel = (prev_clip.xy / prev_clip.w * 0.5 + 0.5) * vec2(params.screen_size) - 0.5;
+			ivec2 prev_base = ivec2(floor(prev_pixel));
+			vec2 f = prev_pixel - vec2(prev_base);
+			// The history is only valid where it shows the same surface, which is tested by its distance to the previous camera.
+			float expected_distance = distance(world_pos, params.prev_camera_position);
+			float tolerance = 0.02 + 0.02 * expected_distance;
+			float weight_sum = 0.0;
+			for (int i = 0; i < 4; i++) {
+				ivec2 tap = prev_base + ivec2(i & 1, i >> 1);
+				if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, params.screen_size))) {
+					continue;
+				}
+				vec2 history_surface = texelFetch(source_history_surface, tap, 0).rg;
+				if (history_surface.r < 0.0 || abs(history_surface.r - expected_distance) > tolerance) {
+					continue;
+				}
+				float weight = ((i & 1) == 1 ? f.x : 1.0 - f.x) * ((i >> 1) == 1 ? f.y : 1.0 - f.y);
+				history_visibility += texelFetch(source_history, tap, 0) * weight;
+				history_length += history_surface.g * weight;
+				weight_sum += weight;
+			}
+			if (weight_sum > 0.05) {
+				history_visibility /= weight_sum;
+				history_length /= weight_sum;
+			} else {
+				history_length = 0.0;
+			}
+		}
+	}
+
+	// Surfaces that just came into view have nothing to blend with, so they get more rays.
+	int soft_ray_count = history_length < 0.5 ? params.ray_count * 4 : params.ray_count;
+	history_length = min(history_length + 1.0, max(params.history_max, 1.0));
+
+	// The rays start a little away from the surface. The distance grows with the distance to the camera, as the
+	// precision of the depth buffer falls and meshes are drawn with less detail than the acceleration structure has.
+	float origin_offset = 0.005 + 0.002 * view_distance;
+
+	uint seed = hash(uint(pos.x) + uint(pos.y) * 8192U + params.frame * 67108864U);
+	vec4 visibility = vec4(1.0);
+	for (uint i = 0; i < params.light_count; i++) {
+		// Shadows end at the same distance as those of the shadow cascades, where the scene shader fades them out.
+		if (-view_pos.z > params.lights[i].max_distance) {
+			continue;
+		}
+
+		vec3 light_direction = params.lights[i].direction;
+		// A surface that faces away from the light starts its rays on its far side. If it is the back of a solid
+		// object the rays hit the front of the object, and a thin surface with light coming through it stays lit.
+		vec3 origin = world_pos + geometry_normal * (dot(geometry_normal, light_direction) < 0.0 ? -origin_offset : origin_offset);
+
+		if (params.lights[i].cone_radius <= 0.0) {
+			visibility[i] = trace_visibility(origin, light_direction, params.lights[i].ray_length);
+			continue;
+		}
+
+		vec3 tangent = normalize(cross(abs(light_direction.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), light_direction));
+		vec3 bitangent = cross(light_direction, tangent);
+		float lit = 0.0;
+		for (int j = 0; j < soft_ray_count; j++) {
+			seed = hash(seed);
+			vec2 u = vec2(float(seed & 0xFFFFU), float(seed >> 16)) / 65536.0;
+			// A random point on the disc of the light.
+			float r = sqrt(u.x) * params.lights[i].cone_radius;
+			float phi = M_TAU * u.y;
+			vec3 direction = normalize(light_direction + (tangent * cos(phi) + bitangent * sin(phi)) * r);
+			lit += trace_visibility(origin, direction, params.lights[i].ray_length);
+		}
+		lit /= float(soft_ray_count);
+
+		if (history_length > 1.5) {
+			float blend = 1.0 / history_length;
+			// A history that is fully lit or fully in shadow is not in a penumbra. If the rays say the opposite
+			// then something moved, and the history is left faster, so that shadows don't trail behind objects.
+			float history = history_visibility[i];
+			if (abs(lit - history) > 0.5 && abs(history - 0.5) > 0.48) {
+				blend = max(blend, 0.5);
+			}
+			lit = mix(history, lit, blend);
+		}
+		visibility[i] = lit;
+	}
+
+	imageStore(dest_image, pos, visibility);
+	imageStore(dest_surface, pos, vec4(view_distance, history_length, 0.0, 0.0));
+}

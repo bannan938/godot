@@ -196,6 +196,9 @@ private:
 
 	/* DIRECTIONAL LIGHT DATA */
 
+	// The mask of raytraced shadows has one channel for each light.
+	static const uint32_t RAYTRACED_SHADOWS_MAX_DIRECTIONAL_LIGHTS = 4;
+
 	struct DirectionalLightData {
 		float direction[3];
 		float energy;
@@ -210,7 +213,7 @@ private:
 		float fade_from;
 		float fade_to;
 		uint32_t sscs_index;
-		uint32_t pad;
+		uint32_t raytraced_shadow_index;
 		uint32_t bake_mode;
 		float volumetric_fog_energy;
 		float shadow_bias[4];
@@ -839,6 +842,15 @@ public:
 	RID get_area_light_buffer() { return area_light_buffer; }
 	RID get_directional_light_buffer() { return directional_light_buffer; }
 	uint32_t get_max_directional_lights() { return max_directional_lights; }
+	// Reads a light as update_light_buffers() left it. Returns the channel of the mask of raytraced shadows that the
+	// light reads, or 0xffffffff if it has none. The direction is towards the light, in the space of the camera.
+	uint32_t get_directional_light_raytraced_shadow(uint32_t p_index, Vector3 &r_direction, float &r_softshadow_angle, float &r_max_distance) const {
+		const DirectionalLightData &light_data = directional_lights[p_index];
+		r_direction = Vector3(light_data.direction[0], light_data.direction[1], light_data.direction[2]);
+		r_softshadow_angle = light_data.softshadow_angle;
+		r_max_distance = -light_data.fade_to;
+		return light_data.raytraced_shadow_index;
+	}
 	uint32_t get_directional_light_blend_splits(uint32_t p_directional_light_count) const {
 		uint32_t blend_splits = 0;
 		for (uint32_t i = 0; i < p_directional_light_count; i++) {
