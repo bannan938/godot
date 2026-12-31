@@ -93,6 +93,9 @@ bool ShaderBakerExportPlugin::_initialize_cache_directory() {
 
 bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportPlatform> &p_platform, const Vector<String> &p_features) {
 	if (!_is_active(p_features)) {
+		if (p_features.has("shader_baker")) {
+			p_platform->add_message(EditorExportPlatform::EXPORT_MESSAGE_WARNING, TTR("Shader Baker"), TTR("Shaders were not baked, as this requires an editor that runs with the Forward+ or Mobile renderer and without \"--headless\"."));
+		}
 		return false;
 	}
 
