@@ -29,7 +29,7 @@ Files extracted from `Kits/FidelityFX` in the upstream source:
 - `upscalers/include/ffx_upscale.h`
 - `LICENSE.txt` is taken from the header of these files
 
-These are only the headers. The library itself has another license and is not included.
+These are only the headers. The library itself is not included.
 
 Patches:
 

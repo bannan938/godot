@@ -37,6 +37,9 @@
 #include "drivers/vulkan/godot_vulkan.h"
 #include "servers/rendering/rendering_device.h"
 
+#ifndef WINDOWS_ENABLED
+#define __declspec(m_attribute) // Used by the headers for functions that are not called here.
+#endif
 #include <thirdparty/amd-fidelityfx/api/include/ffx_api.h>
 #include <thirdparty/amd-fidelityfx/api/include/ffx_api_types.h>
 #include <thirdparty/amd-fidelityfx/api/include/vk/ffx_api_vk.h>
@@ -118,7 +121,12 @@ static FfxApiResource _get_resource(RID p_texture, const Size2i &p_size, uint32_
 }
 
 String FSR4Effect::get_library_path(bool p_d3d12) {
-	return OS::get_singleton()->get_executable_path().get_base_dir().path_join(p_d3d12 ? "amd_fidelityfx_loader_dx12.dll" : "amd_fidelityfx_loader_vk.dll");
+#ifdef WINDOWS_ENABLED
+	const String file = p_d3d12 ? "amd_fidelityfx_loader_dx12.dll" : "amd_fidelityfx_loader_vk.dll";
+#else
+	const String file = "libffx_vk_linux.so";
+#endif
+	return OS::get_singleton()->get_executable_path().get_base_dir().path_join(file);
 }
 
 FSR4Context *FSR4Effect::create_context(Size2i p_internal_size, Size2i p_target_size) {
@@ -254,6 +262,19 @@ FSR4Effect::FSR4Effect() {
 	const String library_path = get_library_path(_is_d3d12());
 	const Error err = OS::get_singleton()->open_dynamic_library(library_path, library);
 	ERR_FAIL_COND_MSG(err != OK, "Couldn't open the FSR 4 library: " + library_path);
+
+#ifndef WINDOWS_ENABLED
+	// This library loads AMD's files for Windows, which are in the same folder.
+	void *load_ptr = nullptr;
+	void *error_ptr = nullptr;
+	if (OS::get_singleton()->get_dynamic_library_symbol_handle(library, "ffxvkLoad", load_ptr) != OK ||
+			OS::get_singleton()->get_dynamic_library_symbol_handle(library, "ffxvkError", error_ptr) != OK) {
+		return;
+	}
+	if (((int (*)(const char *))load_ptr)(library_path.get_base_dir().utf8().get_data()) != 0) {
+		ERR_FAIL_MSG(vformat("Couldn't load the FSR 4 library: %s. Falling back to FSR 2 scaling.", String::utf8(((const char *(*)())error_ptr)())));
+	}
+#endif
 
 	void *create_context_ptr = nullptr;
 	void *destroy_context_ptr = nullptr;

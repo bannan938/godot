@@ -11,13 +11,13 @@ env_effects = env.Clone()
 if env["metal"]:
     env_effects.Prepend(CPPPATH=["#thirdparty/metal-cpp"])
 
-# Vulkan and D3D12 headers for FSR 4, which is a library for Windows.
-if env["platform"] == "windows" and env["vulkan"]:
+# Vulkan and D3D12 headers for FSR 4.
+if env["platform"] in ["windows", "linuxbsd"] and env["vulkan"]:
     env_effects.Prepend(CPPPATH=["#thirdparty/vulkan", "#thirdparty/vulkan/include"])
     if env["use_volk"]:
         env_effects.AppendUnique(CPPDEFINES=["USE_VOLK"])
         env_effects.Prepend(CPPPATH=["#thirdparty/volk"])
-    if env["d3d12"]:
+    if env.get("d3d12"):
         env_effects.Prepend(CPPPATH=["#thirdparty/directx_headers/include/directx"])
 
 # Thirdparty source files

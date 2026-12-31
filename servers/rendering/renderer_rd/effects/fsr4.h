@@ -30,8 +30,8 @@
 
 #pragma once
 
-// AMD only provides FSR 4 as a library for Windows.
-#if defined(WINDOWS_ENABLED) && defined(VULKAN_ENABLED)
+// AMD only provides FSR 4 as a library for Windows. On Linux, the ffx-vk-linux library can load it.
+#if defined(VULKAN_ENABLED) && (defined(WINDOWS_ENABLED) || (defined(LINUXBSD_ENABLED) && defined(__x86_64__)))
 #define FSR4_ENABLED
 #endif
 

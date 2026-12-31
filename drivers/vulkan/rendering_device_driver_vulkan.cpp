@@ -50,6 +50,21 @@
 
 #define ARRAY_SIZE(a) std_size(a)
 
+// Copied from the Vulkan specification, as the headers in thirdparty are too old to have it.
+#if defined(FSR4_ENABLED) && defined(LINUXBSD_ENABLED) && !defined(VK_EXT_cooperative_matrix_maintenance1)
+#define VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME "VK_EXT_cooperative_matrix_maintenance1"
+#define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT VkStructureType(1000659000)
+struct VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT {
+	VkStructureType sType;
+	void *pNext;
+	VkBool32 cooperativeMatrixProperties2;
+	VkBool32 cooperativeMatrixReductions;
+	VkBool32 cooperativeMatrixConversions;
+	VkBool32 cooperativeMatrixPerElementOperations;
+	VkBool32 cooperativeMatrixGetCoordinate;
+};
+#endif
+
 // Disable raytracing support on macOS and iOS due to MoltenVK limitations.
 #if !(defined(MACOS_ENABLED) || defined(IOS_ENABLED))
 #define VULKAN_RAYTRACING_ENABLED 1
@@ -607,6 +622,9 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	if (fsr4_support) {
 		_register_requested_device_extension(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME, false);
 		_register_requested_device_extension(VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME, false);
+#ifdef LINUXBSD_ENABLED
+		_register_requested_device_extension(VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME, false);
+#endif
 		_register_requested_device_extension(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, false);
 		_register_requested_device_extension(VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME, false);
 		_register_requested_device_extension(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME, false);
@@ -1505,6 +1523,9 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 	VkPhysicalDeviceSeparateDepthStencilLayoutsFeatures separate_depth_stencil_layouts_features = {};
 	VkPhysicalDeviceCooperativeMatrixFeaturesKHR cooperative_matrix_features = {};
 	VkPhysicalDeviceCooperativeMatrix2FeaturesNV cooperative_matrix_2_features = {};
+#ifdef LINUXBSD_ENABLED
+	VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT cooperative_matrix_maintenance_1_features = {};
+#endif
 	VkPhysicalDeviceShaderFloat8FeaturesEXT shader_float8_features = {};
 	fsr4_support = fsr4_support && physical_device_properties.apiVersion >= VK_API_VERSION_1_2;
 	if (fsr4_support) {
@@ -1549,6 +1570,13 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 			cooperative_matrix_2_features.pNext = next_features;
 			next_features = &cooperative_matrix_2_features;
 		}
+#ifdef LINUXBSD_ENABLED
+		if (enabled_device_extension_names.has(VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME)) {
+			cooperative_matrix_maintenance_1_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT;
+			cooperative_matrix_maintenance_1_features.pNext = next_features;
+			next_features = &cooperative_matrix_maintenance_1_features;
+		}
+#endif
 		if (enabled_device_extension_names.has(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME)) {
 			shader_float8_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT;
 			shader_float8_features.pNext = next_features;
@@ -1558,6 +1586,12 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		context_driver->functions_get().GetPhysicalDeviceFeatures2(physical_device, &supported_features);
 
 		cooperative_matrix_features.cooperativeMatrixRobustBufferAccess = VK_FALSE; // Requires robust buffer access.
+#ifdef LINUXBSD_ENABLED
+		if (cooperative_matrix_maintenance_1_features.cooperativeMatrixConversions) {
+			// Lets ffx-vk-linux change the shaders to use this extension instead of the one from NVIDIA.
+			OS::get_singleton()->set_environment("FFXVK_COOPMAT_MAINTENANCE1", "1");
+		}
+#endif
 		descriptor_indexing_features.pNext = create_info_next;
 		create_info_next = next_features;
 	}
