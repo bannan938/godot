@@ -196,6 +196,7 @@ private:
 	LocalVector<ObjectID> modifiers;
 	bool modifiers_dirty = false;
 	void _find_modifiers();
+	bool _has_active_modifier() const;
 	void _process_modifiers();
 	void _process_changed();
 	void _make_modifiers_dirty();

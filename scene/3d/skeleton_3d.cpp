@@ -364,7 +364,9 @@ void Skeleton3D::_notification(int p_what) {
 
 			LocalVector<BonePoseBackup> bones_backup;
 			_find_modifiers();
-			if (!modifiers.is_empty()) {
+			// Only a modifier that will run can change the poses, so the backup is skipped without one.
+			const bool backup_poses = _has_active_modifier();
+			if (backup_poses) {
 				bones_backup.resize(bones.size());
 				// Store unmodified bone poses.
 				for (uint32_t i = 0; i < bones.size(); i++) {
@@ -372,10 +374,9 @@ void Skeleton3D::_notification(int p_what) {
 				}
 				// Store dirty flags for global bone poses.
 				bone_global_pose_dirty_backup = bone_global_pose_dirty;
-
-				if (update_flags & UPDATE_FLAG_MODIFIER) {
-					_process_modifiers();
-				}
+			}
+			if (!modifiers.is_empty() && (update_flags & UPDATE_FLAG_MODIFIER)) {
+				_process_modifiers();
 			}
 
 			// Abort if pose is not changed.
@@ -448,7 +449,7 @@ void Skeleton3D::_notification(int p_what) {
 				}
 			}
 
-			if (!modifiers.is_empty()) {
+			if (backup_poses) {
 				// Restore unmodified bone poses.
 				for (uint32_t i = 0; i < bones.size(); i++) {
 					bones_backup[i].restore(bones[i]);
@@ -1234,6 +1235,16 @@ void Skeleton3D::_find_modifiers() {
 		}
 	}
 	modifiers_dirty = false;
+}
+
+bool Skeleton3D::_has_active_modifier() const {
+	for (const ObjectID &oid : modifiers) {
+		const SkeletonModifier3D *mod = ObjectDB::get_instance<SkeletonModifier3D>(oid);
+		if (mod && mod->is_active() && mod->is_inside_tree()) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void Skeleton3D::_process_modifiers() {
