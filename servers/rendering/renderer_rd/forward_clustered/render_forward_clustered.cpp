@@ -1712,6 +1712,7 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 
 	raytracing_tlas_instances.clear();
+	raytracing_materials->begin();
 
 	for (uint32_t mask = 1; mask < RAYTRACING_INSTANCE_MASK_MAX; mask++) {
 		const PagedArray<RenderGeometryInstance *> &instances = raytracing_instances[mask - 1];
@@ -1725,9 +1726,9 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 				if (!(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE) || surf->primitive != RSE::PRIMITIVE_TRIANGLES) {
 					continue;
 				}
-				// Surfaces with holes cut by the material, and surfaces that the material moves, don't match their acceleration structure.
+				// Surfaces with holes made by code, and surfaces that the material moves, don't match their acceleration structure.
 				const SceneShaderForwardClustered::ShaderData *shader = surf->shader;
-				if (shader->uses_alpha_clip || shader->uses_discard || shader->uses_vertex || shader->uses_position || shader->writes_modelview_or_projection || shader->uses_point_size) {
+				if (shader->uses_discard || shader->uses_vertex || shader->uses_position || shader->writes_modelview_or_projection || shader->uses_point_size) {
 					continue;
 				}
 
@@ -1755,11 +1756,23 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 				}
 
 				tlas_instance.mask = uint8_t(mask);
-				tlas_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT | RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT;
+				tlas_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
+				if (shader->uses_alpha_clip) {
+					// The shader that traces the rays looks up where the surface has holes.
+					tlas_instance.id = raytracing_materials->surface_get_id(surf->surface, surf->material->get_self(), shader);
+					if (tlas_instance.id == RendererRD::RaytracingMaterials::INVALID_ID) {
+						continue;
+					}
+					tlas_instance.flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT);
+				} else {
+					tlas_instance.flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT);
+				}
 				raytracing_tlas_instances.push_back(tlas_instance);
 			}
 		}
 	}
+
+	raytracing_materials->end();
 
 	// Build what was asked for above. Those surfaces are in the scene from the next frame on.
 	mesh_storage->raytracing_update();
@@ -1796,7 +1809,7 @@ void RenderForwardClustered::_process_raytraced_ao(Ref<RenderSceneBuffersRD> p_r
 	settings.power = environment_get_ssao_power(p_environment) / 1.5;
 	settings.ray_count = raytraced_ao_rays;
 
-	raytraced_ao->process(p_render_buffers, p_rb_data->raytracing.ao_history, p_rb_data->raytracing.tlas, p_render_buffers->get_depth_texture(0), p_normal_buffer, p_render_buffers->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), p_scene_data->cam_projection, p_scene_data->cam_transform, settings);
+	raytraced_ao->process(p_render_buffers, p_rb_data->raytracing.ao_history, p_rb_data->raytracing.tlas, *raytracing_materials, p_render_buffers->get_depth_texture(0), p_normal_buffer, p_render_buffers->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), p_scene_data->cam_projection, p_scene_data->cam_transform, settings);
 }
 
 bool RenderForwardClustered::_raytraced_shadows_is_used(const Ref<RenderSceneBuffersRD> &p_render_buffers) const {
@@ -5957,7 +5970,8 @@ RenderForwardClustered::RenderForwardClustered() {
 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
 	if (RendererRD::MeshStorage::get_singleton()->raytracing_is_enabled()) {
 		// Created at startup, so that its pipelines are not compiled in the first frame that uses them.
-		raytraced_ao = memnew(RendererRD::RaytracedAO);
+		raytracing_materials = memnew(RendererRD::RaytracingMaterials);
+		raytraced_ao = memnew(RendererRD::RaytracedAO(*raytracing_materials));
 		raytraced_ao_enabled = int(GLOBAL_GET("rendering/environment/ssao/type")) == RSE::ENV_SSAO_TYPE_RAYTRACED;
 		raytraced_ao_rays = CLAMP(int(GLOBAL_GET("rendering/environment/ssao/raytraced_rays")), 1, 8);
 		raytraced_shadows = memnew(RendererRD::RaytracedShadows);
@@ -5976,6 +5990,8 @@ RenderForwardClustered::~RenderForwardClustered() {
 	if (raytraced_ao != nullptr) {
 		memdelete(raytraced_ao);
 		raytraced_ao = nullptr;
+		memdelete(raytracing_materials);
+		raytracing_materials = nullptr;
 	}
 
 	if (ss_effects != nullptr) {

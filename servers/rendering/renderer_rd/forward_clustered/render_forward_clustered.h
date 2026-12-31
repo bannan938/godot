@@ -881,6 +881,7 @@ private:
 
 	/* Hardware raytracing */
 
+	RendererRD::RaytracingMaterials *raytracing_materials = nullptr;
 	RendererRD::RaytracedAO *raytraced_ao = nullptr;
 	bool raytraced_ao_enabled = false;
 	int raytraced_ao_rays = 2;
