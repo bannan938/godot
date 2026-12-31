@@ -571,6 +571,8 @@ Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance
 	AccelerationStructure::InstanceBuffer &instance_buffer = tlas->instance_buffers[instance_buffer_index];
 
 	_tlas_remove_blas_dependencies(tlas, p_tlas);
+	// If an instance is rejected below, the previous build must not stay in use: the TLAS no longer follows its BLASes.
+	tlas->invalidated = true;
 
 	thread_local LocalVector<RDG::ResourceTracker *> draw_trackers;
 	draw_trackers.clear();
