@@ -34,9 +34,46 @@ TEST_FORCE_LINK(test_skeleton_3d)
 
 #ifndef _3D_DISABLED
 
+#include "core/object/callable_mp.h"
 #include "scene/3d/skeleton_3d.h"
+#include "scene/3d/skeleton_modifier_3d.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
+#include "scene/scene_string_names.h"
 
 namespace TestSkeleton3D {
+
+class TestSkeletonModifier : public SkeletonModifier3D {
+	GDCLASS(TestSkeletonModifier, SkeletonModifier3D);
+
+public:
+	Vector3 modified_position;
+	Vector3 position_seen_in_update;
+	int runs = 0;
+
+	void skeleton_updated() {
+		position_seen_in_update = get_skeleton()->get_bone_pose_position(0);
+	}
+
+protected:
+	virtual void _process_modification(double p_delta) override {
+		runs++;
+		get_skeleton()->set_bone_pose_position(0, modified_position);
+	}
+};
+
+static Skeleton3D *_create_skeleton_with_modifier(const Vector3 &p_position, const Vector3 &p_modified_position, TestSkeletonModifier *&r_modifier) {
+	Skeleton3D *skeleton = memnew(Skeleton3D);
+	skeleton->add_bone("root");
+	skeleton->set_bone_rest(0, Transform3D());
+	SceneTree::get_singleton()->get_root()->add_child(skeleton);
+	r_modifier = memnew(TestSkeletonModifier);
+	r_modifier->modified_position = p_modified_position;
+	skeleton->add_child(r_modifier);
+	skeleton->connect(SceneStringName(skeleton_updated), callable_mp(r_modifier, &TestSkeletonModifier::skeleton_updated));
+	skeleton->set_bone_pose_position(0, p_position);
+	return skeleton;
+}
 
 TEST_CASE("[Skeleton3D] Test per-bone meta") {
 	Skeleton3D *skeleton = memnew(Skeleton3D);
@@ -73,6 +110,54 @@ TEST_CASE("[Skeleton3D] Test per-bone meta") {
 	// Deleting non-existing key should succeed.
 	skeleton->set_bone_meta(0, "non-existing-key", Variant());
 	memdelete(skeleton);
+}
+
+TEST_CASE("[SceneTree][Skeleton3D] Poses are restored after modifiers") {
+	TestSkeletonModifier *modifier_a = nullptr;
+	TestSkeletonModifier *modifier_b = nullptr;
+	Skeleton3D *skeleton_a = _create_skeleton_with_modifier(Vector3(1, 0, 0), Vector3(5, 0, 0), modifier_a);
+	Skeleton3D *skeleton_b = _create_skeleton_with_modifier(Vector3(2, 0, 0), Vector3(7, 0, 0), modifier_b);
+
+	SUBCASE("Active modifiers of several skeletons change the pose only during the update") {
+		SceneTree::get_singleton()->process(0);
+		CHECK(modifier_a->runs > 0);
+		CHECK(modifier_b->runs > 0);
+		CHECK(modifier_a->position_seen_in_update == Vector3(5, 0, 0));
+		CHECK(modifier_b->position_seen_in_update == Vector3(7, 0, 0));
+		CHECK(skeleton_a->get_bone_pose_position(0) == Vector3(1, 0, 0));
+		CHECK(skeleton_b->get_bone_pose_position(0) == Vector3(2, 0, 0));
+		CHECK(skeleton_a->get_bone_global_pose(0).origin == Vector3(1, 0, 0));
+		CHECK(skeleton_b->get_bone_global_pose(0).origin == Vector3(2, 0, 0));
+	}
+
+	SUBCASE("An inactive modifier does not run and the pose is kept") {
+		modifier_a->set_active(false);
+		SceneTree::get_singleton()->process(0);
+		CHECK(modifier_a->runs == 0);
+		CHECK(modifier_b->runs > 0);
+		CHECK(modifier_a->position_seen_in_update == Vector3(1, 0, 0));
+		CHECK(skeleton_a->get_bone_pose_position(0) == Vector3(1, 0, 0));
+		CHECK(skeleton_b->get_bone_pose_position(0) == Vector3(2, 0, 0));
+
+		// A pose set while the modifier is inactive is kept as well.
+		skeleton_a->set_bone_pose_position(0, Vector3(3, 0, 0));
+		SceneTree::get_singleton()->process(0);
+		CHECK(modifier_a->runs == 0);
+		CHECK(modifier_a->position_seen_in_update == Vector3(3, 0, 0));
+		CHECK(skeleton_a->get_bone_pose_position(0) == Vector3(3, 0, 0));
+
+		// Once it is active again it runs, and the pose is restored after the update.
+		modifier_a->set_active(true);
+		skeleton_a->set_bone_pose_position(0, Vector3(4, 0, 0));
+		SceneTree::get_singleton()->process(0);
+		CHECK(modifier_a->runs > 0);
+		CHECK(modifier_a->position_seen_in_update == Vector3(5, 0, 0));
+		CHECK(skeleton_a->get_bone_pose_position(0) == Vector3(4, 0, 0));
+		CHECK(skeleton_a->get_bone_global_pose(0).origin == Vector3(4, 0, 0));
+	}
+
+	memdelete(skeleton_a);
+	memdelete(skeleton_b);
 }
 
 } // namespace TestSkeleton3D
