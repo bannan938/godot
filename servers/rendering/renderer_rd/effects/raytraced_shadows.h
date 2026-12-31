@@ -77,7 +77,7 @@ public:
 private:
 	enum TraceMode {
 		TRACE_MODE_SOFT,
-		TRACE_MODE_HARD, // No light has a size. The mask is written without history and filter.
+		TRACE_MODE_HARD, // No light has a size. The mask is written without history.
 		TRACE_MODE_MAX,
 	};
 
@@ -113,7 +113,8 @@ private:
 		int32_t screen_size[2];
 		int32_t axis[2];
 
-		float soft[4]; // 1 for the lights whose shadows are soft. The others are not filtered.
+		float soft[4]; // 1 for the lights whose shadows are soft. The others only get their edges smoothed.
+		float depth_params[4];
 	};
 
 	RaytracedShadowsShaderRD trace_shader;

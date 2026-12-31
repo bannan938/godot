@@ -22,6 +22,9 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 // Instances that cast shadows have this bit in their mask.
 #define CULL_MASK_SHADOW_CASTERS 0x02 // RendererSceneRender::RAYTRACING_INSTANCE_MASK_SHADOW_CASTER
 
+// What rayQueryGetIntersectionFrontFaceEXT() gives where a ray leaves a closed mesh.
+#define RAY_LEAVES_THROUGH_FRONT_FACE false
+
 layout(set = 0, binding = 0) uniform accelerationStructureEXT tlas;
 layout(set = 0, binding = 1) uniform sampler2D source_depth;
 #ifdef MODE_HARD
@@ -98,6 +101,33 @@ float trace_visibility(vec3 p_origin, vec3 p_direction, float p_length) {
 		// hit if they are solid at this point. Until then they cast no shadow.
 	}
 	return rayQueryGetIntersectionTypeEXT(ray_query, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
+}
+
+// The same for a ray that starts just inside a closed object, and that may leave the object once.
+// A smooth mesh is lit by its interpolated normals a little beyond the line where its triangles turn away from
+// the light. If those triangles were in the shadow of the mesh itself, that line would show every triangle.
+float trace_visibility_from_inside(vec3 p_origin, vec3 p_direction, float p_length, float p_offset) {
+	rayQueryEXT ray_query;
+	rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsOpaqueEXT, CULL_MASK_SHADOW_CASTERS, p_origin, 0.0, p_direction, p_length);
+	while (rayQueryProceedEXT(ray_query)) {
+		// See trace_visibility().
+	}
+	if (rayQueryGetIntersectionTypeEXT(ray_query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
+		return 1.0;
+	}
+	if (rayQueryGetIntersectionFrontFaceEXT(ray_query, true) == RAY_LEAVES_THROUGH_FRONT_FACE) {
+		// The ray went into another object.
+		return 0.0;
+	}
+	float t = rayQueryGetIntersectionTEXT(ray_query, true) + p_offset;
+	return t < p_length ? trace_visibility(p_origin + p_direction * t, p_direction, p_length - t) : 1.0;
+}
+
+float trace_light(vec3 p_origin, vec3 p_direction, float p_length, bool p_from_inside, float p_offset) {
+	if (p_from_inside) {
+		return trace_visibility_from_inside(p_origin, p_direction, p_length, p_offset);
+	}
+	return trace_visibility(p_origin, p_direction, p_length);
 }
 
 void main() {
@@ -194,10 +224,13 @@ void main() {
 		vec3 light_direction = params.lights[i].direction;
 		// A surface that faces away from the light starts its rays on its far side. If it is the back of a solid
 		// object the rays hit the front of the object, and a thin surface with light coming through it stays lit.
-		vec3 origin = world_pos + geometry_normal * (dot(geometry_normal, light_direction) < 0.0 ? -origin_offset : origin_offset);
+		float facing = dot(geometry_normal, light_direction);
+		vec3 origin = world_pos + geometry_normal * (facing < 0.0 ? -origin_offset : origin_offset);
+		// Interpolated normals differ this much from those of the triangles only on very coarse meshes.
+		bool from_inside = facing < 0.0 && facing > -0.5;
 
 		if (params.lights[i].cone_radius <= 0.0) {
-			visibility[i] = trace_visibility(origin, light_direction, params.lights[i].ray_length);
+			visibility[i] = trace_light(origin, light_direction, params.lights[i].ray_length, from_inside, origin_offset);
 			continue;
 		}
 
@@ -212,7 +245,7 @@ void main() {
 			float r = sqrt(u.x) * params.lights[i].cone_radius;
 			float phi = M_TAU * u.y;
 			vec3 direction = normalize(light_direction + (tangent * cos(phi) + bitangent * sin(phi)) * r);
-			lit += trace_visibility(origin, direction, params.lights[i].ray_length);
+			lit += trace_light(origin, direction, params.lights[i].ray_length, from_inside, origin_offset);
 		}
 		lit /= float(soft_ray_count);
 
