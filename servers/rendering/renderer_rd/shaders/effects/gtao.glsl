@@ -31,7 +31,6 @@
 
 #VERSION_DEFINES
 
-#define GTAO_RADIUS_MULTIPLIER (0.5)
 #define GTAO_MAX_DEPTH (1000.0)
 #define GTAO_MAX_SCREEN_RADIUS (128.0)
 #define GTAO_BIAS_MIP_LEVEL (0)
@@ -294,7 +293,8 @@ void generate_GTAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 	pix_z *= 0.99920;
 
 	vec3 pix_center_pos = NDC_to_viewspace(normalized_screen_pos, pix_z);
-	vec3 view_dir = normalize(-pix_center_pos);
+	// The view rays of an orthogonal camera are parallel.
+	vec3 view_dir = params.is_orthogonal ? vec3(0.0, 0.0, -1.0) : normalize(-pix_center_pos);
 
 	if (pix_z >= GTAO_MAX_DEPTH) {
 		// Skip GTAO calculation if pixel is too far away
@@ -310,7 +310,7 @@ void generate_GTAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 	float sin_delta_angle = sin(delta_angle);
 	float cos_delta_angle = cos(delta_angle);
 
-	float viewspace_radius = params.radius * GTAO_RADIUS_MULTIPLIER;
+	float viewspace_radius = params.radius;
 
 	// when too close, on-screen sampling disk will grow beyond screen size; limit this to avoid closeup temporal artifacts
 	const float too_close_limit = clamp(length(pix_center_pos) * params.inv_radius_near_limit, 0.0, 1.0) * 0.8 + 0.2;
@@ -318,7 +318,7 @@ void generate_GTAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 	viewspace_radius *= too_close_limit;
 
 	// Multiply the radius by projection[0][0] to make it FOV-independent, same as HBAO
-	float screenspace_radius = clamp(viewspace_radius * params.fov_scale / pix_center_pos.z, float(number_of_taps), GTAO_MAX_SCREEN_RADIUS);
+	float screenspace_radius = clamp(viewspace_radius * params.fov_scale / (params.is_orthogonal ? 1.0 : pix_center_pos.z), float(number_of_taps), GTAO_MAX_SCREEN_RADIUS);
 
 	// Adjust radius near screen borders to reduce artifacts
 	float near_screen_border = min(min(normalized_screen_pos.x, 1.0 - normalized_screen_pos.x), min(normalized_screen_pos.y, 1.0 - normalized_screen_pos.y));
@@ -334,9 +334,10 @@ void generate_GTAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 	float offset = noise.y;
 	// Get a random direction on the hemisphere
 	// Screen dir is guaranteed to be already normalized
+	// The random angle covers the gap between two slices, so that all directions are sampled equally often.
 	vec2 screen_dir;
-	screen_dir.y = sin(noise.x);
-	screen_dir.x = cos(noise.x);
+	screen_dir.y = sin(noise.x * delta_angle);
+	screen_dir.x = cos(noise.x * delta_angle);
 
 	// the main obscurance & sample weight storage
 	float obscurance_sum = 0.0;
