@@ -1185,6 +1185,9 @@ private:
 
 	void _uniform_set_update_shared(UniformSet *p_uniform_set);
 	void _uniform_set_update_clears(UniformSet *p_uniform_set);
+#ifdef DEBUG_ENABLED
+	bool _uniform_set_validate_acceleration_structures(const UniformSet *p_uniform_set);
+#endif
 
 public:
 	/** Bake a set of uniforms that can be bound at runtime with the given shader.
