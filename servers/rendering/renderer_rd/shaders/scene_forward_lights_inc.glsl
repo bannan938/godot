@@ -100,6 +100,28 @@ half V_Kelemen(half LdotH) {
 	return saturateHalf(half(0.25) / (LdotH * LdotH + half(1e-4)));
 }
 
+#ifdef LIGHT_SHEEN_USED
+half D_Charlie(half NdotH, half alpha) {
+	// Estevez and Kulla 2017, "Production Friendly Microfacet Sheen BRDF"
+	float inv_alpha = 1.0 / float(alpha);
+	float sin2h = max(1.0 - float(NdotH) * float(NdotH), 0.0);
+	return half((2.0 + inv_alpha) * pow(sin2h, inv_alpha * 0.5) / (2.0 * M_PI));
+}
+
+half V_Neubelt(half NdotV, half NdotL) {
+	// Neubelt and Pettineo 2013, "Crafting a Next-gen Material Pipeline for The Order: 1886"
+	return saturateHalf(half(0.25) / (NdotL + NdotV - NdotL * NdotV));
+}
+
+// The part of uniform light that the sheen layer reflects.
+// Fitted to the integral of D_Charlie * V_Neubelt * NdotL for a roughness of 0.1 to 1.0.
+half get_sheen_albedo(half NdotV, half roughness) {
+	vec3 r = vec3(1.0, roughness, 1.0 / float(roughness));
+	vec3 k = vec3(dot(r, vec3(-0.1275, -0.6153, 0.1484)), dot(r, vec3(0.2344, -0.5186, -1.2888)), dot(r, vec3(-0.9461, 1.2604, 0.0241)));
+	return half(min(exp(k.x + (k.y + k.z * NdotV) * NdotV), 1.0));
+}
+#endif // LIGHT_SHEEN_USED
+
 hvec3 f0_Clear_Coat_To_Surface(hvec3 f0) {
 	// Approximation of iorTof0(f0ToIor(f0), 1.5)
 	// This assumes that the clear coat layer has an IOR of 1.5
@@ -119,6 +141,9 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 #endif
 #ifdef LIGHT_RIM_USED
 		half rim, half rim_tint,
+#endif
+#ifdef LIGHT_SHEEN_USED
+		hvec3 sheen_color, half sheen_roughness, half sheen_albedo, half sheen_attenuation,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
 		half clearcoat, half clearcoat_roughness, hvec3 vertex_normal,
@@ -207,7 +232,7 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 	// We skip checking on attenuation on directional lights to avoid a branch that is not as beneficial for directional lights as the other ones.
 	if (is_directional || attenuation > HALF_FLT_MIN) {
 		half cNdotL = max(NdotL, half(0.0));
-#if defined(DIFFUSE_BURLEY) || defined(SPECULAR_SCHLICK_GGX) || defined(LIGHT_CLEARCOAT_USED)
+#if defined(DIFFUSE_BURLEY) || defined(SPECULAR_SCHLICK_GGX) || defined(LIGHT_CLEARCOAT_USED) || defined(LIGHT_SHEEN_USED)
 		hvec3 H = normalize(V + L);
 		half cLdotH = clamp(A + dot(L, H), half(0.0), half(1.0));
 #endif
@@ -225,6 +250,14 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 		half clearcoat_specular_brdf_NL = Dr * Gr * Fr * ccNdotL;
 		specular_light += clearcoat_specular_brdf_NL * light_color * attenuation * specular_amount;
 #endif // LIGHT_CLEARCOAT_USED
+
+#if defined(LIGHT_SHEEN_USED)
+		half sheen_NdotH = clamp(A + dot(N, H), half(0.0), half(1.0));
+		half sheen_brdf_NL = V_Neubelt(cNdotV, cNdotL) * cNdotL * D_Charlie(sheen_NdotH, sheen_roughness * sheen_roughness);
+		specular_light += sheen_brdf_NL * sheen_color * light_color * attenuation * cc_attenuation * specular_amount;
+		// The layers below only receive what the sheen layer does not reflect.
+		cc_attenuation *= sheen_attenuation;
+#endif // LIGHT_SHEEN_USED
 
 		if (metallic < half(1.0)) {
 			half diffuse_brdf_NL; // BRDF times N.L for calculating diffuse radiance
@@ -482,6 +515,9 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #endif
 #ifdef LIGHT_RIM_USED
 		half rim, half rim_tint,
+#endif
+#ifdef LIGHT_SHEEN_USED
+		hvec3 sheen_color, half sheen_roughness, half sheen_albedo, half sheen_attenuation,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
 		half clearcoat, half clearcoat_roughness, hvec3 vertex_normal,
@@ -757,6 +793,9 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #ifdef LIGHT_RIM_USED
 			rim * omni_attenuation, rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+			sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 			clearcoat, clearcoat_roughness, vertex_normal,
 #endif
@@ -790,6 +829,9 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #endif
 #ifdef LIGHT_RIM_USED
 		half rim, half rim_tint,
+#endif
+#ifdef LIGHT_SHEEN_USED
+		hvec3 sheen_color, half sheen_roughness, half sheen_albedo, half sheen_attenuation,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
 		half clearcoat, half clearcoat_roughness, hvec3 vertex_normal,
@@ -966,6 +1008,9 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #ifdef LIGHT_RIM_USED
 			rim * spot_attenuation, rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+			sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 			clearcoat, clearcoat_roughness, vertex_normal,
 #endif
@@ -988,6 +1033,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #endif
 #ifdef LIGHT_RIM_USED
 		half rim, half rim_tint,
+#endif
+#ifdef LIGHT_SHEEN_USED
+		hvec3 sheen_color, half sheen_roughness, half sheen_albedo, half sheen_attenuation,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
 		half clearcoat, half clearcoat_roughness, hvec3 vertex_normal,
@@ -1291,6 +1339,12 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	cc_attenuation = half(1.0) - Fr;
 	specular_light += half(cc_specular_ltc) * hvec3(cc_specular_tex_color) * Fr * color * light_attenuation_ltc * specular_amount;
 #endif // LIGHT_CLEARCOAT_USED
+
+#if defined(LIGHT_SHEEN_USED)
+	// The sheen lobe is wide, so treat the area light like uniform light from the same directions.
+	specular_light += half(ltc_diffuse) * hvec3(ltc_diffuse_tex_color) * sheen_color * sheen_albedo * color * light_attenuation_ltc * cc_attenuation * specular_amount;
+	cc_attenuation *= sheen_attenuation;
+#endif // LIGHT_SHEEN_USED
 
 	if (metallic < half(1.0)) {
 #if defined(DIFFUSE_TOON)

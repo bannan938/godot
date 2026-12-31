@@ -1582,6 +1582,28 @@ vec3 F0(float metallic, float specular, vec3 albedo) {
 }
 #ifndef MODE_RENDER_DEPTH
 
+#ifdef LIGHT_SHEEN_USED
+float D_Charlie(float NdotH, float alpha) {
+	// Estevez and Kulla 2017, "Production Friendly Microfacet Sheen BRDF"
+	float inv_alpha = 1.0 / alpha;
+	float sin2h = max(1.0 - NdotH * NdotH, 0.0);
+	return (2.0 + inv_alpha) * pow(sin2h, inv_alpha * 0.5) / (2.0 * M_PI);
+}
+
+float V_Neubelt(float NdotV, float NdotL) {
+	// Neubelt and Pettineo 2013, "Crafting a Next-gen Material Pipeline for The Order: 1886"
+	return 0.25 / (NdotL + NdotV - NdotL * NdotV);
+}
+
+// The part of uniform light that the sheen layer reflects.
+// Fitted to the integral of D_Charlie * V_Neubelt * NdotL for a roughness of 0.1 to 1.0.
+float get_sheen_albedo(float NdotV, float roughness) {
+	vec3 r = vec3(1.0, roughness, 1.0 / roughness);
+	vec3 k = vec3(dot(r, vec3(-0.1275, -0.6153, 0.1484)), dot(r, vec3(0.2344, -0.5186, -1.2888)), dot(r, vec3(-0.9461, 1.2604, 0.0241)));
+	return min(exp(k.x + (k.y + k.z * NdotV) * NdotV), 1.0);
+}
+#endif // LIGHT_SHEEN_USED
+
 #if !defined(USE_VERTEX_LIGHTING) || defined(USE_SH_LIGHTMAP)
 #if !defined(DISABLE_LIGHT_DIRECTIONAL) || !defined(DISABLE_LIGHT_OMNI) || !defined(DISABLE_LIGHT_SPOT) || !defined(DISABLE_LIGHT_AREA) || defined(USE_ADDITIVE_LIGHTING) || defined(USE_SH_LIGHTMAP)
 
@@ -1629,6 +1651,9 @@ void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, bool is_di
 #ifdef LIGHT_RIM_USED
 		float rim, float rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+		vec3 sheen_color, float sheen_roughness, float sheen_albedo, float sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 		float clearcoat, float clearcoat_roughness, vec3 vertex_normal,
 #endif
@@ -1667,7 +1692,7 @@ void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, bool is_di
 
 	float cc_attenuation = 1.0;
 
-#if defined(DIFFUSE_BURLEY) || defined(SPECULAR_SCHLICK_GGX) || defined(LIGHT_CLEARCOAT_USED)
+#if defined(DIFFUSE_BURLEY) || defined(SPECULAR_SCHLICK_GGX) || defined(LIGHT_CLEARCOAT_USED) || defined(LIGHT_SHEEN_USED)
 	vec3 H = normalize(V + L);
 #endif
 
@@ -1693,6 +1718,14 @@ void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, bool is_di
 
 	specular_light += clearcoat_specular_brdf_NL * light_color * attenuation * specular_amount;
 #endif // LIGHT_CLEARCOAT_USED
+
+#if defined(LIGHT_SHEEN_USED)
+	float sheen_NdotH = clamp(A + dot(N, H), 0.0, 1.0);
+	float sheen_brdf_NL = V_Neubelt(cNdotV, cNdotL) * cNdotL * D_Charlie(sheen_NdotH, sheen_roughness * sheen_roughness);
+	specular_light += sheen_brdf_NL * sheen_color * light_color * attenuation * cc_attenuation * specular_amount;
+	// The layers below only receive what the sheen layer does not reflect.
+	cc_attenuation *= sheen_attenuation;
+#endif // LIGHT_SHEEN_USED
 
 	if (metallic < 1.0) {
 		float diffuse_brdf_NL; // BRDF times N.L for calculating diffuse radiance
@@ -1797,6 +1830,9 @@ void light_process_omni(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 #ifdef LIGHT_RIM_USED
 		float rim, float rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+		vec3 sheen_color, float sheen_roughness, float sheen_albedo, float sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 		float clearcoat, float clearcoat_roughness, vec3 vertex_normal,
 #endif
@@ -1824,6 +1860,9 @@ void light_process_omni(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 #ifdef LIGHT_RIM_USED
 			rim * omni_attenuation, rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+			sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 			clearcoat, clearcoat_roughness, vertex_normal,
 #endif
@@ -1846,6 +1885,9 @@ void light_process_area(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 #endif
 #ifdef LIGHT_RIM_USED
 		float rim, float rim_tint,
+#endif
+#ifdef LIGHT_SHEEN_USED
+		vec3 sheen_color, float sheen_roughness, float sheen_albedo, float sheen_attenuation,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
 		float clearcoat, float clearcoat_roughness, vec3 vertex_normal,
@@ -1941,6 +1983,12 @@ void light_process_area(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 	specular_light += cc_specular_ltc * Fr * light_color * light_attenuation_ltc * specular_amount;
 #endif // LIGHT_CLEARCOAT_USED
 
+#if defined(LIGHT_SHEEN_USED)
+	// The sheen lobe is wide, so treat the area light like uniform light from the same directions.
+	specular_light += ltc_diffuse * sheen_color * sheen_albedo * light_color * light_attenuation_ltc * cc_attenuation * specular_amount;
+	cc_attenuation *= sheen_attenuation;
+#endif // LIGHT_SHEEN_USED
+
 	if (metallic < 1.0) {
 #if defined(DIFFUSE_TOON)
 		float backface_ltc_diffuse = 0.0;
@@ -1989,6 +2037,9 @@ void light_process_spot(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 #ifdef LIGHT_RIM_USED
 		float rim, float rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+		vec3 sheen_color, float sheen_roughness, float sheen_albedo, float sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 		float clearcoat, float clearcoat_roughness, vec3 vertex_normal,
 #endif
@@ -2025,6 +2076,9 @@ void light_process_spot(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 #endif
 #ifdef LIGHT_RIM_USED
 			rim * spot_attenuation, rim_tint,
+#endif
+#ifdef LIGHT_SHEEN_USED
+			sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
 			clearcoat, clearcoat_roughness, vertex_normal,
@@ -2272,6 +2326,9 @@ void main() {
 	float roughness = 1.0;
 	float rim = 0.0;
 	float rim_tint = 0.0;
+	float sheen = 0.0;
+	float sheen_roughness = 0.5;
+	vec3 sheen_color = vec3(1.0);
 	float clearcoat = 0.0;
 	float clearcoat_roughness = 0.0;
 	float anisotropy = 0.0;
@@ -2464,6 +2521,9 @@ void main() {
 	// Convert colors to linear
 	albedo = srgb_to_linear(albedo);
 	emission = srgb_to_linear(emission);
+#ifdef LIGHT_SHEEN_USED
+	sheen_color = srgb_to_linear(sheen_color);
+#endif
 
 #ifdef USE_DECALS
 
@@ -2549,6 +2609,14 @@ void main() {
 	vec3 lightmap_specular_light = vec3(0.0);
 	vec3 diffuse_light = vec3(0.0, 0.0, 0.0);
 	vec3 ambient_light = vec3(0.0, 0.0, 0.0);
+
+#ifdef LIGHT_SHEEN_USED
+	// Lower values only show as single pixels.
+	sheen_roughness = clamp(sheen_roughness, 0.1, 1.0);
+	sheen_color *= sheen;
+	float sheen_albedo = get_sheen_albedo(max(dot(normal, view), 1e-4), sheen_roughness);
+	float sheen_attenuation = max(1.0 - max(sheen_color.r, max(sheen_color.g, sheen_color.b)) * sheen_albedo, 0.0);
+#endif // LIGHT_SHEEN_USED
 
 #ifdef BASE_PASS
 	/////////////////////// LIGHTING //////////////////////////////
@@ -2738,6 +2806,9 @@ void main() {
 #ifdef LIGHT_RIM_USED
 						rim, rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+						sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 						clearcoat, clearcoat_roughness, normalize(normal_interp),
 #endif
@@ -2761,6 +2832,10 @@ void main() {
 #endif // USE_LIGHTMAP
 #endif // USE_LIGHTMAP_CAPTURE
 #endif // !DISABLE_LIGHTMAP
+
+#ifdef LIGHT_SHEEN_USED
+	vec3 sheen_ambient_light = ambient_light * ao * sheen_color * sheen_albedo;
+#endif // LIGHT_SHEEN_USED
 
 	ambient_light *= ao;
 #ifndef SPECULAR_OCCLUSION_DISABLED
@@ -2805,6 +2880,11 @@ void main() {
 		float a004 = min(r.x * r.x, exp2(-9.28 * ndotv)) * r.x + r.y;
 		vec2 env = vec2(-1.04, 1.04) * a004 + r.zw;
 		specular_light *= env.x * f0 + env.y * clamp(50.0 * f0.g, metallic, 1.0);
+
+#ifdef LIGHT_SHEEN_USED
+		ambient_light *= sheen_attenuation;
+		specular_light = specular_light * sheen_attenuation + sheen_ambient_light;
+#endif // LIGHT_SHEEN_USED
 #endif
 	}
 #endif // !AMBIENT_LIGHT_DISABLED
@@ -2830,6 +2910,9 @@ void main() {
 #endif
 #ifdef LIGHT_RIM_USED
 				rim, rim_tint,
+#endif
+#ifdef LIGHT_SHEEN_USED
+				sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
 				clearcoat, clearcoat_roughness, geo_normal,
@@ -2857,6 +2940,9 @@ void main() {
 				rim,
 				rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+				sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 				clearcoat, clearcoat_roughness, geo_normal,
 #endif // LIGHT_CLEARCOAT_USED
@@ -2881,6 +2967,9 @@ void main() {
 				rim,
 				rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+				sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 				clearcoat, clearcoat_roughness, geo_normal,
 #endif // LIGHT_CLEARCOAT_USED
@@ -2904,6 +2993,9 @@ void main() {
 #ifdef LIGHT_RIM_USED
 				rim,
 				rim_tint,
+#endif
+#ifdef LIGHT_SHEEN_USED
+				sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
 				clearcoat, clearcoat_roughness, geo_normal,
@@ -3174,6 +3266,9 @@ void main() {
 #ifdef LIGHT_RIM_USED
 				rim, rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+				sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 				clearcoat, clearcoat_roughness, geo_normal,
 #endif // LIGHT_CLEARCOAT_USED
@@ -3210,6 +3305,9 @@ void main() {
 			rim,
 			rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+			sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 			clearcoat, clearcoat_roughness, geo_normal,
 #endif // LIGHT_CLEARCOAT_USED
@@ -3239,6 +3337,9 @@ void main() {
 #ifdef LIGHT_RIM_USED
 			rim,
 			rim_tint,
+#endif
+#ifdef LIGHT_SHEEN_USED
+			sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
 			clearcoat, clearcoat_roughness, geo_normal,
