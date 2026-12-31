@@ -98,7 +98,7 @@ uniform mediump vec2 inverse_transform_x;
 uniform mediump vec2 inverse_transform_y;
 uniform mediump vec2 inverse_transform_offset;
 
-uniform uint skinning_method;
+uniform int skinning_method;
 #endif
 
 vec2 signNotZero(vec2 v) {
@@ -134,6 +134,7 @@ vec2 tang_to_oct(vec4 base) {
 	return oct;
 }
 
+#if defined(USE_SKELETON) && !defined(MODE_2D)
 struct DualQuat {
 	vec4 real;
 	vec4 dual;
@@ -180,9 +181,9 @@ DualQuat bone_to_dual_quat(mat4 M) {
 		real.y = (R[2][0] - R[0][2]) * s;
 		real.z = (R[0][1] - R[1][0]) * s;
 	} else {
-		uint i = R[0][0] < R[1][1] ? (R[1][1] < R[2][2] ? 2 : 1) : (R[0][0] < R[2][2] ? 2 : 0);
-		uint j = (i + 1) % 3;
-		uint k = (i + 2) % 3;
+		int i = R[0][0] < R[1][1] ? (R[1][1] < R[2][2] ? 2 : 1) : (R[0][0] < R[2][2] ? 2 : 0);
+		int j = (i + 1) % 3;
+		int k = (i + 2) % 3;
 
 		float s = sqrt(R[i][i] - R[j][j] - R[k][k] + 1.0);
 		real[i] = 0.5 * s;
@@ -202,6 +203,7 @@ DualQuat bone_to_dual_quat(mat4 M) {
 			-0.5 * (t.x * real.x + t.y * real.y + t.z * real.z));
 	return DualQuat(real, dual, S);
 }
+#endif // defined(USE_SKELETON) && !defined(MODE_2D)
 
 // Our original input for normals and tangents is 2 16-bit floats.
 // Transform Feedback has to write out 32-bits per channel.
@@ -309,7 +311,7 @@ void main() {
 #ifdef USE_SKELETON
 
 #define TEX(m) texelFetch(skeleton_texture, ivec2(m % 256u, m / 256u), 0)
-#define GET_BONE_MATRIX(a, b, c, w) mat4(TEX(a), TEX(b), TEX(c), vec4(0.0, 0.0, 0.0, 1.0))
+#define GET_BONE_MATRIX(a, b, c) mat4(TEX(a), TEX(b), TEX(c), vec4(0.0, 0.0, 0.0, 1.0))
 
 	uvec4 bones = in_bone_attrib * uvec4(3);
 	uvec4 bones_a = bones + uvec4(1);
