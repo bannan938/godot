@@ -1,0 +1,138 @@
+diff --git a/thirdparty/re-spirv/re-spirv.cpp b/thirdparty/re-spirv/re-spirv.cpp
+index 1734593139..37f970be34 100644
+--- a/thirdparty/re-spirv/re-spirv.cpp
++++ b/thirdparty/re-spirv/re-spirv.cpp
+@@ -853,7 +853,9 @@ namespace respv {
+             uint32_t parameterIndex = 0;
+             uint32_t parameterCount = 0;
+             uint32_t inlinedVariableWordCount = 0;
++            uint32_t returnCount = 0;
+             bool canInline = true;
++            bool returnsEarly = false;
+             
+             FunctionDefinition() {
+                 // Default empty constructor.
+@@ -959,6 +961,7 @@ namespace respv {
+         uint32_t entryPointFunctionId = UINT32_MAX;
+         uint32_t globalWordCount = 0;
+         uint32_t sameBlockWordCount = 0;
++        SpvOp previousOpCode = SpvOpNop;
+         while (parseWordIndex < dataWordCount) {
+             SpvOp opCode = SpvOp(dataWords[parseWordIndex] & 0xFFFFU);
+             uint32_t wordCount = (dataWords[parseWordIndex] >> 16U) & 0xFFFFU;
+@@ -986,6 +989,9 @@ namespace respv {
+ 
+                 currentFunction.wordCount = parseWordIndex + wordCount - currentFunction.wordIndex;
+                 currentFunction.functionWordCount += wordCount;
++
++                // The only return being the last instruction means it can't be nested inside of any other construct.
++                currentFunction.returnsEarly = (currentFunction.returnCount != 1) || ((previousOpCode != SpvOpReturn) && (previousOpCode != SpvOpReturnValue));
+                 functionDefinitions.emplace_back(currentFunction);
+ 
+                 // Reset the current function to being empty again.
+@@ -1056,6 +1062,8 @@ namespace respv {
+                     currentFunction.canInline = false;
+                 }
+ 
++                currentFunction.returnCount++;
++
+                 // If inlined, an OpBranch is required to replace the return.
+                 currentFunction.inlineWordCount += 2;
+                 currentFunction.functionWordCount += wordCount;
+@@ -1072,6 +1080,7 @@ namespace respv {
+                 }
+ 
+                 currentFunction.returnValueCount++;
++                currentFunction.returnCount++;
+ 
+                 // An OpBranch is required to replace the return.
+                 currentFunction.inlineWordCount += 2;
+@@ -1171,6 +1180,7 @@ namespace respv {
+                 }
+             }
+ 
++            previousOpCode = opCode;
+             parseWordIndex += wordCount;
+         }
+ 
+@@ -1237,11 +1247,12 @@ namespace respv {
+                 }
+                 
+                 if (callFunctionIt->canInline) {
+-                    // Function call will be replaced by one OpLoopMerge, three OpLabel and three OpBranch.
++                    // Function call will be replaced by one OpLabel and one OpBranch. One OpLoopMerge, two OpLabel
++                    // and two OpBranch are also needed if the function returns early.
+                     // All words required for preserving same block operations will also be added.
+                     // Substract the word count for the function call as it'll not be copied.
+                     uint32_t callWordCount = (dataWords[functionCall.wordIndex] >> 16U) & 0xFFFFU;
+-                    codeWordCount += 4 + 2 * 3 + 2 * 3;
++                    codeWordCount += callFunctionIt->returnsEarly ? (4 + 2 * 3 + 2 * 3) : (2 + 2);
+                     codeWordCount += functionCall.sameBlockWordCount;
+                     codeWordCount -= callWordCount;
+                     functionStack.emplace_back(callFunctionIt, functionItem.rootFunction, 0);
+@@ -1453,12 +1464,14 @@ namespace respv {
+                     dstInlinedVariableWordIndexMax = UINT32_MAX;
+                 }
+                 else {
+-                    // Insert a label for the continue block that connects back to the start along with a branch.
+-                    inlinedSpirvWords[dstWordIndex++] = SpvOpLabel | (2 << 16U);
+-                    inlinedSpirvWords[dstWordIndex++] = callStack.back().continueBlockId;
++                    if (callStack.back().loopBlockId != UINT32_MAX) {
++                        // Insert a label for the continue block that connects back to the start along with a branch.
++                        inlinedSpirvWords[dstWordIndex++] = SpvOpLabel | (2 << 16U);
++                        inlinedSpirvWords[dstWordIndex++] = callStack.back().continueBlockId;
+ 
+-                    inlinedSpirvWords[dstWordIndex++] = SpvOpBranch | (2 << 16U);
+-                    inlinedSpirvWords[dstWordIndex++] = callStack.back().loopBlockId;
++                        inlinedSpirvWords[dstWordIndex++] = SpvOpBranch | (2 << 16U);
++                        inlinedSpirvWords[dstWordIndex++] = callStack.back().loopBlockId;
++                    }
+ 
+                     // Insert a label for the return block.
+                     inlinedSpirvWords[dstWordIndex++] = SpvOpLabel | (2 << 16U);
+@@ -1523,9 +1536,9 @@ namespace respv {
+ 
+                 if (functionIt->canInline) {
+                     // Generate the ID that will be used to indicate the function's start and the return block.
+-                    uint32_t loopLabelId = inlinedIdBound++;
++                    uint32_t loopLabelId = UINT32_MAX;
+                     uint32_t startLabelId = inlinedIdBound++;
+-                    uint32_t continueLabelId = inlinedIdBound++;
++                    uint32_t continueLabelId = UINT32_MAX;
+                     uint32_t returnLabelId = inlinedIdBound++;
+ 
+                     // In any future Phi operations, rename the current label to the return label.
+@@ -1535,17 +1548,24 @@ namespace respv {
+ 
+                     phiMap[callStack.back().blockId] = returnLabelId;
+ 
+-                    // Branch into a new block. The new block will contain a single iteration loop.
+-                    inlinedSpirvWords[dstWordIndex++] = SpvOpBranch | (2 << 16U);
+-                    inlinedSpirvWords[dstWordIndex++] = loopLabelId;
++                    if (functionIt->returnsEarly) {
++                        // Branch into a new block. The new block will contain a single iteration loop, as it's the
++                        // only construct that can be exited from anywhere. Drivers can fail to optimize any loops
++                        // around it, so it's not used unless it's necessary.
++                        loopLabelId = inlinedIdBound++;
++                        continueLabelId = inlinedIdBound++;
+ 
+-                    inlinedSpirvWords[dstWordIndex++] = SpvOpLabel | (2 << 16U);
+-                    inlinedSpirvWords[dstWordIndex++] = loopLabelId;
++                        inlinedSpirvWords[dstWordIndex++] = SpvOpBranch | (2 << 16U);
++                        inlinedSpirvWords[dstWordIndex++] = loopLabelId;
+ 
+-                    inlinedSpirvWords[dstWordIndex++] = SpvOpLoopMerge | (4 << 16U);
+-                    inlinedSpirvWords[dstWordIndex++] = returnLabelId;
+-                    inlinedSpirvWords[dstWordIndex++] = continueLabelId;
+-                    inlinedSpirvWords[dstWordIndex++] = SpvLoopControlMaskNone;
++                        inlinedSpirvWords[dstWordIndex++] = SpvOpLabel | (2 << 16U);
++                        inlinedSpirvWords[dstWordIndex++] = loopLabelId;
++
++                        inlinedSpirvWords[dstWordIndex++] = SpvOpLoopMerge | (4 << 16U);
++                        inlinedSpirvWords[dstWordIndex++] = returnLabelId;
++                        inlinedSpirvWords[dstWordIndex++] = continueLabelId;
++                        inlinedSpirvWords[dstWordIndex++] = SpvLoopControlMaskNone;
++                    }
+ 
+                     inlinedSpirvWords[dstWordIndex++] = SpvOpBranch | (2 << 16U);
+                     inlinedSpirvWords[dstWordIndex++] = startLabelId;

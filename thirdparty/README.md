@@ -1056,6 +1056,10 @@ Files extracted from upstream source:
 - `re-spirv.h`
 - `LICENSE`
 
+Patches:
+
+- `0001-no-loop-for-single-return.patch` ([bannan938/godot#51](https://github.com/bannan938/godot/issues/51))
+
 
 ## rvo2
 
