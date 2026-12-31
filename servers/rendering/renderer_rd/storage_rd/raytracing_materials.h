@@ -62,6 +62,7 @@ private:
 		FLAG_UV_16_BIT = 1 << 0,
 		FLAG_INDEXED = 1 << 1,
 		FLAG_INDEX_16_BIT = 1 << 2,
+		FLAG_CLAMP = 1 << 3,
 	};
 
 	struct TextureSlot {

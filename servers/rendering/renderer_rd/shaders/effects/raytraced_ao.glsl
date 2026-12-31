@@ -71,7 +71,7 @@ uint hash(uint p_x) {
 // Occlusion of one ray: 1 for a hit at the surface, falling to 0 at the end of the ray.
 float trace_occlusion(vec3 p_origin, vec3 p_direction) {
 	rayQueryEXT ray_query;
-	rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsNoneEXT, INSTANCE_MASK_VISIBLE, p_origin, 0.0, p_direction, params.radius);
+	rayQueryInitializeEXT(ray_query, tlas, RAYTRACING_ALPHA_RAY_FLAGS, INSTANCE_MASK_VISIBLE, p_origin, 0.0, p_direction, params.radius);
 	while (rayQueryProceedEXT(ray_query)) {
 		if (ray_candidate_is_solid(ray_query)) {
 			rayQueryConfirmIntersectionEXT(ray_query);

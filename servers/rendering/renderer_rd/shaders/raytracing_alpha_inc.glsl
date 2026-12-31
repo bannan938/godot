@@ -4,6 +4,7 @@
 //
 // Surfaces with holes are the only ones that are not opaque in the acceleration structure. Trace them with:
 //
+// rayQueryInitializeEXT(ray_query, tlas, RAYTRACING_ALPHA_RAY_FLAGS, ...);
 // while (rayQueryProceedEXT(ray_query)) {
 // 	if (ray_candidate_is_solid(ray_query)) {
 // 		rayQueryConfirmIntersectionEXT(ray_query);
@@ -12,9 +13,12 @@
 
 #ifdef RAYTRACING_ALPHA_MAX_TEXTURES
 
+#define RAYTRACING_ALPHA_RAY_FLAGS gl_RayFlagsNoneEXT
+
 #define RAYTRACING_ALPHA_FLAG_UV_16_BIT (1 << 0)
 #define RAYTRACING_ALPHA_FLAG_INDEXED (1 << 1)
 #define RAYTRACING_ALPHA_FLAG_INDEX_16_BIT (1 << 2)
+#define RAYTRACING_ALPHA_FLAG_CLAMP (1 << 3)
 
 // Must match RaytracingMaterials::AlphaSurface.
 struct RaytracingAlphaSurface {
@@ -68,12 +72,20 @@ bool ray_candidate_is_solid(rayQueryEXT p_ray_query) {
 	uv += raytracing_alpha_get_uv(surface, first_index + 1) * barycentrics.x;
 	uv += raytracing_alpha_get_uv(surface, first_index + 2) * barycentrics.y;
 	uv = uv * surface.uv_scale + surface.uv_offset;
+	if (bool(surface.flags & RAYTRACING_ALPHA_FLAG_CLAMP)) {
+		// The sampler repeats, so stay away from the edge by half a texel.
+		vec2 half_texel = 0.5 / vec2(textureSize(sampler2D(raytracing_alpha_textures[nonuniformEXT(surface.texture_index)], raytracing_alpha_sampler), 0));
+		uv = clamp(uv, half_texel, 1.0 - half_texel);
+	}
 
 	float alpha = textureLod(sampler2D(raytracing_alpha_textures[nonuniformEXT(surface.texture_index)], raytracing_alpha_sampler), uv, 0.0).a;
 	return alpha >= surface.alpha_min;
 }
 
 #else
+
+// There are no surfaces with holes, so the driver can leave out the code for them.
+#define RAYTRACING_ALPHA_RAY_FLAGS gl_RayFlagsOpaqueEXT
 
 bool ray_candidate_is_solid(rayQueryEXT p_ray_query) {
 	return false;

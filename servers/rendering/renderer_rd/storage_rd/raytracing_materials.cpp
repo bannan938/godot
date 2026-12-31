@@ -118,13 +118,16 @@ uint32_t RaytracingMaterials::_surface_create(void *p_surface, RID p_material, c
 	surface.index_address[1] = uint32_t(attributes.index_address >> 32);
 	surface.uv_stride = attributes.uv_stride / sizeof(uint32_t);
 	surface.flags = (attributes.uv_compressed ? FLAG_UV_16_BIT : 0) | (attributes.index_address != 0 ? FLAG_INDEXED : 0) | (attributes.index_16_bit ? FLAG_INDEX_16_BIT : 0);
+	if (p_shader->uniforms[names[0]].repeat == ShaderLanguage::REPEAT_DISABLE) {
+		surface.flags |= FLAG_CLAMP;
+	}
 	surface.alpha_min = float(values[2]) / alpha;
 
 	const Vector3 uv1_scale = values[3];
 	const Vector3 uv1_offset = values[4];
 	Vector2 scale = Vector2(uv1_scale.x, uv1_scale.y);
 	Vector2 offset = Vector2(uv1_offset.x, uv1_offset.y);
-	if (attributes.uv_scale != Vector2()) {
+	if (attributes.uv_scaled) {
 		// The same as (uv - 0.5) * uv_scale before the scale and offset of the material.
 		scale *= attributes.uv_scale;
 		offset -= scale * 0.5;
