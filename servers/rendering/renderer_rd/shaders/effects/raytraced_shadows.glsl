@@ -90,7 +90,7 @@ uint hash(uint p_x) {
 // Returns 1 if nothing is between the origin and the light, otherwise 0.
 float trace_visibility(vec3 p_origin, vec3 p_direction, float p_length) {
 	rayQueryEXT ray_query;
-	rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsNoneEXT | gl_RayFlagsTerminateOnFirstHitEXT, CULL_MASK_SHADOW_CASTERS, p_origin, 0.0, p_direction, p_length);
+	rayQueryInitializeEXT(ray_query, tlas, RAYTRACING_ALPHA_RAY_FLAGS | gl_RayFlagsTerminateOnFirstHitEXT, CULL_MASK_SHADOW_CASTERS, p_origin, 0.0, p_direction, p_length);
 	while (rayQueryProceedEXT(ray_query)) {
 		// Only surfaces that are not opaque come here. They cast a shadow where their material is solid.
 		if (ray_candidate_is_solid(ray_query)) {
