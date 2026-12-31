@@ -66,21 +66,64 @@ uint32_t RaytracingMaterials::_texture_get_slot(RID p_texture) {
 	return slot;
 }
 
-uint32_t RaytracingMaterials::_surface_create(void *p_surface, RID p_material, const MaterialStorage::ShaderData *p_shader) {
+void RaytracingMaterials::_material_update(MaterialStorage::MaterialData *p_material, const MaterialStorage::ShaderData *p_shader) {
+	MaterialStorage::MaterialData::RaytracingAlpha &alpha = p_material->raytracing_alpha;
+	alpha = MaterialStorage::MaterialData::RaytracingAlpha();
+	alpha.dirty = false;
+
 	const StringName names[5] = { SNAME("texture_albedo"), SNAME("albedo"), SNAME("alpha_scissor_threshold"), SNAME("uv1_scale"), SNAME("uv1_offset") };
 	Variant values[5];
 	for (int i = 0; i < 5; i++) {
 		// The names are those of BaseMaterial3D. A shader without them cuts its holes in a way that isn't known here.
 		if (!p_shader->uniforms.has(names[i])) {
-			return INVALID_ID;
+			return;
 		}
-		values[i] = MaterialStorage::get_singleton()->material_get_param(p_material, names[i]);
+		values[i] = MaterialStorage::get_singleton()->material_get_param(p_material->self, names[i]);
 		if (values[i].get_type() == Variant::NIL) {
 			values[i] = p_shader->get_default_parameter(names[i]);
 		}
 	}
 	if (p_shader->uniforms.has(SNAME("uv1_blend_sharpness"))) {
 		// Triplanar mapping doesn't use the UVs.
+		return;
+	}
+
+	const float albedo_alpha = values[1].get_type() == Variant::COLOR ? values[1].operator Color().a : 1.0f;
+	if (albedo_alpha <= 0.0f) {
+		return;
+	}
+
+	alpha.supported = true;
+	alpha.clamp = p_shader->uniforms[names[0]].repeat == ShaderLanguage::REPEAT_DISABLE;
+	alpha.alpha_min = float(values[2]) / albedo_alpha;
+	const Vector3 uv1_scale = values[3];
+	const Vector3 uv1_offset = values[4];
+	alpha.uv_scale = Vector2(uv1_scale.x, uv1_scale.y);
+	alpha.uv_offset = Vector2(uv1_offset.x, uv1_offset.y);
+	if (values[0].get_type() == Variant::RID) {
+		alpha.texture = values[0];
+	}
+}
+
+String RaytracingMaterials::get_shader_defines() const {
+	return supported ? vformat("\n#define RAYTRACING_ALPHA_MAX_TEXTURES %d\n", MAX_TEXTURES) : String();
+}
+
+void RaytracingMaterials::begin() {
+	update_count++;
+	surfaces.clear();
+}
+
+uint32_t RaytracingMaterials::surface_get_id(void *p_surface, MaterialStorage::MaterialData *p_material, const MaterialStorage::ShaderData *p_shader) {
+	if (!supported) {
+		return INVALID_ID;
+	}
+
+	if (p_material->raytracing_alpha.dirty) {
+		_material_update(p_material, p_shader);
+	}
+	const MaterialStorage::MaterialData::RaytracingAlpha &alpha = p_material->raytracing_alpha;
+	if (!alpha.supported) {
 		return INVALID_ID;
 	}
 
@@ -89,21 +132,13 @@ uint32_t RaytracingMaterials::_surface_create(void *p_surface, RID p_material, c
 		return INVALID_ID;
 	}
 
-	const float alpha = values[1].get_type() == Variant::COLOR ? values[1].operator Color().a : 1.0f;
-	if (alpha <= 0.0f) {
-		return INVALID_ID;
-	}
-
+	// The texture is looked up every time, as it can be replaced without a change of the material.
 	TextureStorage *texture_storage = TextureStorage::get_singleton();
-	RID texture;
-	if (values[0].get_type() == Variant::RID && texture_storage->owns_texture(values[0])) {
-		if (texture_storage->texture_get_type(values[0]) != TextureStorage::TYPE_2D) {
-			return INVALID_ID;
-		}
-		texture = texture_storage->texture_get_rd_texture(values[0]);
-	}
+	RID texture = texture_storage->texture_get_rd_texture(alpha.texture);
 	if (texture.is_null()) {
 		texture = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+	} else if (texture_storage->texture_get_type(alpha.texture) != TextureStorage::TYPE_2D) {
+		return INVALID_ID;
 	}
 
 	AlphaSurface surface;
@@ -117,16 +152,11 @@ uint32_t RaytracingMaterials::_surface_create(void *p_surface, RID p_material, c
 	surface.index_address[0] = uint32_t(attributes.index_address);
 	surface.index_address[1] = uint32_t(attributes.index_address >> 32);
 	surface.uv_stride = attributes.uv_stride / sizeof(uint32_t);
-	surface.flags = (attributes.uv_compressed ? FLAG_UV_16_BIT : 0) | (attributes.index_address != 0 ? FLAG_INDEXED : 0) | (attributes.index_16_bit ? FLAG_INDEX_16_BIT : 0);
-	if (p_shader->uniforms[names[0]].repeat == ShaderLanguage::REPEAT_DISABLE) {
-		surface.flags |= FLAG_CLAMP;
-	}
-	surface.alpha_min = float(values[2]) / alpha;
+	surface.flags = (attributes.uv_compressed ? FLAG_UV_16_BIT : 0) | (attributes.index_address != 0 ? FLAG_INDEXED : 0) | (attributes.index_16_bit ? FLAG_INDEX_16_BIT : 0) | (alpha.clamp ? FLAG_CLAMP : 0);
+	surface.alpha_min = alpha.alpha_min;
 
-	const Vector3 uv1_scale = values[3];
-	const Vector3 uv1_offset = values[4];
-	Vector2 scale = Vector2(uv1_scale.x, uv1_scale.y);
-	Vector2 offset = Vector2(uv1_offset.x, uv1_offset.y);
+	Vector2 scale = alpha.uv_scale;
+	Vector2 offset = alpha.uv_offset;
 	if (attributes.uv_scaled) {
 		// The same as (uv - 0.5) * uv_scale before the scale and offset of the material.
 		scale *= attributes.uv_scale;
@@ -139,34 +169,6 @@ uint32_t RaytracingMaterials::_surface_create(void *p_surface, RID p_material, c
 
 	surfaces.push_back(surface);
 	return surfaces.size() - 1;
-}
-
-String RaytracingMaterials::get_shader_defines() const {
-	return supported ? vformat("\n#define RAYTRACING_ALPHA_MAX_TEXTURES %d\n", MAX_TEXTURES) : String();
-}
-
-void RaytracingMaterials::begin() {
-	update_count++;
-	surfaces.clear();
-	surface_ids.clear();
-}
-
-uint32_t RaytracingMaterials::surface_get_id(void *p_surface, RID p_material, const MaterialStorage::ShaderData *p_shader) {
-	if (!supported) {
-		return INVALID_ID;
-	}
-
-	SurfaceKey key;
-	key.surface = p_surface;
-	key.material = p_material;
-	HashMap<SurfaceKey, uint32_t>::Iterator E = surface_ids.find(key);
-	if (E) {
-		return E->value;
-	}
-
-	const uint32_t id = _surface_create(p_surface, p_material, p_shader);
-	surface_ids.insert(key, id);
-	return id;
 }
 
 void RaytracingMaterials::end() {

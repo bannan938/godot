@@ -1775,7 +1775,7 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 				tlas_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
 				if (shader->uses_alpha_clip) {
 					// The shader that traces the rays looks up where the surface has holes.
-					tlas_instance.id = raytracing_materials->surface_get_id(surf->surface, surf->material->get_self(), shader);
+					tlas_instance.id = raytracing_materials->surface_get_id(surf->surface, surf->material, shader);
 					if (tlas_instance.id == RendererRD::RaytracingMaterials::INVALID_ID) {
 						continue;
 					}
