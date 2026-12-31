@@ -96,6 +96,16 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(Rende
 	}
 }
 
+#ifdef FSR4_ENABLED
+bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr4(RendererRD::FSR4Effect *p_effect) {
+	if (fsr4_context == nullptr && p_effect->is_available() && render_buffers->get_view_count() == 1) {
+		fsr4_effect = p_effect;
+		fsr4_context = p_effect->create_context(render_buffers->get_internal_size(), render_buffers->get_target_size());
+	}
+	return fsr4_context != nullptr;
+}
+#endif
+
 #ifdef METAL_MFXTEMPORAL_ENABLED
 bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect) {
 	if (mfx_temporal_context == nullptr) {
@@ -135,6 +145,13 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		memdelete(fsr2_context);
 		fsr2_context = nullptr;
 	}
+
+#ifdef FSR4_ENABLED
+	if (fsr4_context) {
+		fsr4_effect->free_context(fsr4_context);
+		fsr4_context = nullptr;
+	}
+#endif
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	if (mfx_temporal_context) {
@@ -303,6 +320,9 @@ bool RenderForwardClustered::free(RID p_rid) {
 
 void RenderForwardClustered::update() {
 	RendererSceneRenderRD::update();
+#ifdef FSR4_ENABLED
+	fsr4_effect->update();
+#endif
 	_update_global_pipeline_data_requirements_from_project();
 	_update_global_pipeline_data_requirements_from_light_storage();
 }
@@ -1873,12 +1893,21 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	enum {
 		SCALE_NONE,
 		SCALE_FSR2,
+		SCALE_FSR4,
 		SCALE_MFX,
 	} scale_type = SCALE_NONE;
 
 	switch (rb->get_scaling_3d_mode()) {
 		case RSE::VIEWPORT_SCALING_3D_MODE_FSR2:
 			scale_type = SCALE_FSR2;
+			break;
+		case RSE::VIEWPORT_SCALING_3D_MODE_FSR4:
+			scale_type = SCALE_FSR2;
+#ifdef FSR4_ENABLED
+			if (rb_data.is_valid() && rb_data->ensure_fsr4(fsr4_effect)) {
+				scale_type = SCALE_FSR4;
+			}
+#endif
 			break;
 		case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
 #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -2336,7 +2365,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_command_end_label();
 
 		if (using_motion_pass) {
-			if (scale_type == SCALE_MFX) {
+			if (scale_type == SCALE_MFX || scale_type == SCALE_FSR4) {
 				motion_vectors_store->process(rb,
 						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
 						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
@@ -2626,6 +2655,29 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 
 			RD::get_singleton()->draw_command_end_label();
+		} else if (scale_type == SCALE_FSR4) {
+#ifdef FSR4_ENABLED
+			RD::get_singleton()->draw_command_begin_label("FSR4");
+			RENDER_TIMESTAMP("FSR4");
+
+			const Projection &projection = p_render_data->scene_data->cam_projection;
+			RendererRD::FSR4Effect::Parameters params;
+			params.context = rb_data->get_fsr4_context();
+			params.internal_size = rb->get_internal_size();
+			params.color = rb->get_internal_texture();
+			params.depth = rb->get_depth_texture();
+			params.velocity = rb->get_velocity_buffer(false);
+			params.output = rb->get_upscaled_texture();
+			params.z_near = p_render_data->scene_data->z_near;
+			params.z_far = p_render_data->scene_data->z_far;
+			params.fovy = Projection::get_fovy(projection.get_fov(), 1.0 / projection.get_aspect());
+			params.jitter = p_render_data->scene_data->taa_jitter * Vector2(rb->get_internal_size()) * 0.5f;
+			params.delta_time = float(time_step);
+			params.sharpness = CLAMP(1.0f - (rb->get_fsr_sharpness() / 2.0f), 0.0f, 1.0f);
+			fsr4_effect->upscale(params);
+
+			RD::get_singleton()->draw_command_end_label();
+#endif
 		} else if (scale_type == SCALE_MFX) {
 #ifdef METAL_MFXTEMPORAL_ENABLED
 			bool reset = rb_data->ensure_mfx_temporal(mfx_temporal_effect);
@@ -5405,6 +5457,12 @@ RenderForwardClustered::RenderForwardClustered() {
 
 	taa = memnew(RendererRD::TAA);
 	fsr2_effect = memnew(RendererRD::FSR2Effect);
+#ifdef FSR4_ENABLED
+	fsr4_effect = memnew(RendererRD::FSR4Effect);
+	if (fsr4_effect->is_available()) {
+		motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
+	}
+#endif
 	ss_effects = memnew(RendererRD::SSEffects);
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
@@ -5428,17 +5486,24 @@ RenderForwardClustered::~RenderForwardClustered() {
 		fsr2_effect = nullptr;
 	}
 
+#ifdef FSR4_ENABLED
+	if (fsr4_effect) {
+		memdelete(fsr4_effect);
+		fsr4_effect = nullptr;
+	}
+#endif
+
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	if (mfx_temporal_effect) {
 		memdelete(mfx_temporal_effect);
 		mfx_temporal_effect = nullptr;
 	}
+#endif
 
 	if (motion_vectors_store) {
 		memdelete(motion_vectors_store);
 		motion_vectors_store = nullptr;
 	}
-#endif
 
 	RD::get_singleton()->free_rid(shadow_sampler);
 	RSG::light_storage->directional_shadow_atlas_set_size(0);

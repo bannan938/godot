@@ -32,9 +32,11 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "core/templates/fixed_vector.h"
 #include "drivers/vulkan/vulkan_hooks.h"
+#include "servers/rendering/renderer_rd/effects/fsr4.h"
 
 #include <thirdparty/misc/smolv.h>
 
@@ -598,6 +600,17 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	_register_requested_device_extension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_RAY_QUERY_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_SPIRV_1_4_EXTENSION_NAME, false);
+
+#ifdef FSR4_ENABLED
+	// The extensions are only for the library, so don't enable them without it.
+	fsr4_support = FileAccess::exists(RendererRD::FSR4Effect::get_library_path());
+	if (fsr4_support) {
+		_register_requested_device_extension(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME, false);
+	}
+#endif
 
 	// We don't actually use this extension, but some runtime components on some platforms
 	// can and will fill the validation layers with useless info otherwise if not enabled.
@@ -1480,6 +1493,65 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		create_info_next = &ray_query_features;
 	}
 
+#ifdef FSR4_ENABLED
+	// Enable what the FSR 4 library can use, as far as the device supports it.
+	VkPhysicalDeviceVariablePointersFeatures variable_pointers_features = {};
+	VkPhysicalDeviceDescriptorIndexingFeatures descriptor_indexing_features = {};
+	VkPhysicalDeviceShaderSubgroupExtendedTypesFeatures subgroup_extended_types_features = {};
+	VkPhysicalDeviceSubgroupSizeControlFeatures subgroup_size_control_features = {};
+	VkPhysicalDeviceShaderIntegerDotProductFeatures integer_dot_product_features = {};
+	VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR compute_shader_derivatives_features = {};
+	VkPhysicalDeviceCooperativeMatrixFeaturesKHR cooperative_matrix_features = {};
+	VkPhysicalDeviceShaderFloat8FeaturesEXT shader_float8_features = {};
+	fsr4_support = fsr4_support && physical_device_properties.apiVersion >= VK_API_VERSION_1_2;
+	if (fsr4_support) {
+		VkPhysicalDeviceFeatures2 supported_features = {};
+		supported_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+
+		variable_pointers_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VARIABLE_POINTERS_FEATURES;
+		supported_features.pNext = &variable_pointers_features;
+		context_driver->functions_get().GetPhysicalDeviceFeatures2(physical_device, &supported_features);
+
+		void *next_features = nullptr;
+		descriptor_indexing_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+		next_features = &descriptor_indexing_features;
+		subgroup_extended_types_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SUBGROUP_EXTENDED_TYPES_FEATURES;
+		subgroup_extended_types_features.pNext = next_features;
+		next_features = &subgroup_extended_types_features;
+		if (enabled_device_extension_names.has(VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME)) {
+			subgroup_size_control_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES;
+			subgroup_size_control_features.pNext = next_features;
+			next_features = &subgroup_size_control_features;
+		}
+		if (enabled_device_extension_names.has(VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME)) {
+			integer_dot_product_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES;
+			integer_dot_product_features.pNext = next_features;
+			next_features = &integer_dot_product_features;
+		}
+		if (enabled_device_extension_names.has(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME)) {
+			compute_shader_derivatives_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR;
+			compute_shader_derivatives_features.pNext = next_features;
+			next_features = &compute_shader_derivatives_features;
+		}
+		if (enabled_device_extension_names.has(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME)) {
+			cooperative_matrix_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+			cooperative_matrix_features.pNext = next_features;
+			next_features = &cooperative_matrix_features;
+		}
+		if (enabled_device_extension_names.has(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME)) {
+			shader_float8_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT;
+			shader_float8_features.pNext = next_features;
+			next_features = &shader_float8_features;
+		}
+		supported_features.pNext = next_features;
+		context_driver->functions_get().GetPhysicalDeviceFeatures2(physical_device, &supported_features);
+
+		cooperative_matrix_features.cooperativeMatrixRobustBufferAccess = VK_FALSE; // Requires robust buffer access.
+		descriptor_indexing_features.pNext = create_info_next;
+		create_info_next = next_features;
+	}
+#endif
+
 	VkPhysicalDeviceVulkan11Features vulkan_1_1_features = {};
 	VkPhysicalDevice16BitStorageFeaturesKHR storage_features = {};
 	VkPhysicalDeviceMultiviewFeatures multiview_features = {};
@@ -1500,6 +1572,10 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		vulkan_1_1_features.protectedMemory = 0;
 		vulkan_1_1_features.samplerYcbcrConversion = 0;
 		vulkan_1_1_features.shaderDrawParameters = 0;
+#ifdef FSR4_ENABLED
+		vulkan_1_1_features.variablePointersStorageBuffer = variable_pointers_features.variablePointersStorageBuffer;
+		vulkan_1_1_features.variablePointers = variable_pointers_features.variablePointers;
+#endif
 		create_info_next = &vulkan_1_1_features;
 	} else {
 		// On Vulkan 1.0 and 1.1 we use our older structs to initialize these features.
@@ -7348,6 +7424,10 @@ uint64_t RenderingDeviceDriverVulkan::get_resource_native_handle(DriverResource 
 		case DRIVER_RESOURCE_RENDER_PIPELINE: {
 			return p_driver_id.id;
 		}
+		case DRIVER_RESOURCE_COMMAND_BUFFER: {
+			const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_driver_id.id;
+			return (uint64_t)command_buffer->vk_command_buffer;
+		}
 		default: {
 			return 0;
 		}
@@ -7532,6 +7612,8 @@ bool RenderingDeviceDriverVulkan::has_feature(Features p_feature) {
 #endif // defined(WINDOWS_ENABLED)
 		case SUPPORTS_GPU_MAPPABLE_BUFFER:
 			return device_local_host_visible_host_coherent_memory_support;
+		case SUPPORTS_FSR4:
+			return fsr4_support;
 		default:
 			return false;
 	}

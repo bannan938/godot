@@ -1,0 +1,261 @@
+/**************************************************************************/
+/*  fsr4.cpp                                                              */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "fsr4.h"
+
+#ifdef FSR4_ENABLED
+
+#include "core/os/os.h"
+#include "core/string/print_string.h"
+#include "drivers/vulkan/godot_vulkan.h"
+#include "servers/rendering/rendering_device.h"
+
+#include <thirdparty/amd-fidelityfx/api/include/ffx_api.h>
+#include <thirdparty/amd-fidelityfx/api/include/ffx_api_types.h>
+#include <thirdparty/amd-fidelityfx/api/include/vk/ffx_api_vk.h>
+#include <thirdparty/amd-fidelityfx/upscalers/include/ffx_upscale.h>
+
+using namespace RendererRD;
+
+namespace RendererRD {
+
+struct FSR4Context {
+	ffxContext context = nullptr;
+	Size2i target_size;
+	bool reset = true;
+
+	// The library requires these to stay valid as long as the context exists.
+	ffxCreateContextDescUpscale upscale_desc = {};
+	ffxCreateContextDescUpscaleVersion version_desc = {};
+	ffxCreateBackendVKDesc backend_desc = {};
+};
+
+} // namespace RendererRD
+
+struct FSR4Effect::Functions {
+	PfnFfxCreateContext create_context = nullptr;
+	PfnFfxDestroyContext destroy_context = nullptr;
+	PfnFfxQuery query = nullptr;
+	PfnFfxDispatch dispatch = nullptr;
+};
+
+struct FSR4Effect::CallbackArgs {
+	FSR4Effect *effect = nullptr;
+	FSR4Context *context = nullptr;
+	ffxDispatchDescUpscale desc = {};
+};
+
+static FfxApiResource _get_resource(RID p_texture, const Size2i &p_size, uint32_t p_usage, uint32_t p_state) {
+	FfxApiResource resource = {};
+	const VkFormat format = VkFormat(RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE_DATA_FORMAT, p_texture));
+	resource.resource = reinterpret_cast<void *>(RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, p_texture));
+	resource.description.type = FFX_API_RESOURCE_TYPE_TEXTURE2D;
+	resource.description.format = ffxApiGetSurfaceFormatVK(format);
+	resource.description.width = p_size.width;
+	resource.description.height = p_size.height;
+	resource.description.depth = 1;
+	resource.description.mipCount = 1;
+	resource.description.usage = p_usage;
+	if (ffxApiIsDepthFormat(format)) {
+		resource.description.usage |= FFX_API_RESOURCE_USAGE_DEPTHTARGET;
+	}
+	if (ffxApiIsStencilFormat(format)) {
+		resource.description.usage |= FFX_API_RESOURCE_USAGE_STENCILTARGET;
+	}
+	resource.state = p_state;
+	return resource;
+}
+
+String FSR4Effect::get_library_path() {
+	return OS::get_singleton()->get_executable_path().get_base_dir().path_join("amd_fidelityfx_loader_vk.dll");
+}
+
+FSR4Context *FSR4Effect::create_context(Size2i p_internal_size, Size2i p_target_size) {
+	ERR_FAIL_COND_V(!is_available(), nullptr);
+
+	FSR4Context *context = memnew(FSR4Context);
+	context->target_size = p_target_size;
+
+	context->backend_desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
+	context->backend_desc.deviceContext.vkDevice = (VkDevice)RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_LOGICAL_DEVICE);
+	context->backend_desc.deviceContext.vkPhysicalDevice = (VkPhysicalDevice)RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_PHYSICAL_DEVICE);
+	context->backend_desc.deviceContext.vkDeviceProcAddr = vkGetDeviceProcAddr;
+
+	context->version_desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE_VERSION;
+	context->version_desc.header.pNext = &context->backend_desc.header;
+	context->version_desc.version = FFX_UPSCALER_VERSION;
+
+	context->upscale_desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+	context->upscale_desc.header.pNext = &context->version_desc.header;
+	context->upscale_desc.flags = FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE | FFX_UPSCALE_ENABLE_DEPTH_INVERTED | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE;
+	context->upscale_desc.maxRenderSize.width = p_internal_size.width;
+	context->upscale_desc.maxRenderSize.height = p_internal_size.height;
+	context->upscale_desc.maxUpscaleSize.width = p_target_size.width;
+	context->upscale_desc.maxUpscaleSize.height = p_target_size.height;
+
+	const ffxReturnCode_t result = functions->create_context(&context->context, &context->upscale_desc.header, nullptr);
+	if (result != FFX_API_RETURN_OK) {
+		memdelete(context);
+		available = false; // Don't try again every frame.
+		ERR_FAIL_V_MSG(nullptr, vformat("Couldn't create the FSR 4 context (error %d). Falling back to FSR 2 scaling.", result));
+	}
+
+	ffxQueryGetProviderVersion version = {};
+	version.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
+	if (functions->query(&context->context, &version.header) == FFX_API_RETURN_OK && version.versionName != nullptr) {
+		print_verbose(vformat("FSR: Upscaling with version %s, from %dx%d to %dx%d.", version.versionName, p_internal_size.width, p_internal_size.height, p_target_size.width, p_target_size.height));
+	}
+
+	return context;
+}
+
+void FSR4Effect::free_context(FSR4Context *p_context) {
+	// The GPU may still be using the context, and the frame being recorded may too.
+	PendingFree pending_free;
+	pending_free.context = p_context;
+	pending_free.frame = RD::get_singleton()->get_frames_drawn();
+	pending_frees.push_back(pending_free);
+}
+
+void FSR4Effect::_destroy_context(FSR4Context *p_context) {
+	functions->destroy_context(&p_context->context, nullptr);
+	memdelete(p_context);
+}
+
+void FSR4Effect::update() {
+	const uint64_t frame = RD::get_singleton()->get_frames_drawn();
+	for (uint32_t i = 0; i < pending_frees.size();) {
+		if (frame > pending_frees[i].frame + RD::get_singleton()->get_frame_delay()) {
+			_destroy_context(pending_frees[i].context);
+			pending_frees.remove_at_unordered(i);
+		} else {
+			i++;
+		}
+	}
+}
+
+void FSR4Effect::upscale(const Parameters &p_params) {
+	CallbackArgs *args = args_allocator.alloc();
+	args->effect = this;
+	args->context = p_params.context;
+
+	ffxDispatchDescUpscale &desc = args->desc;
+	desc.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
+	desc.color = _get_resource(p_params.color, p_params.internal_size, FFX_API_RESOURCE_USAGE_READ_ONLY, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+	desc.depth = _get_resource(p_params.depth, p_params.internal_size, FFX_API_RESOURCE_USAGE_READ_ONLY, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+	desc.motionVectors = _get_resource(p_params.velocity, p_params.internal_size, FFX_API_RESOURCE_USAGE_READ_ONLY, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+	desc.output = _get_resource(p_params.output, p_params.context->target_size, FFX_API_RESOURCE_USAGE_UAV, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+	desc.jitterOffset.x = p_params.jitter.x;
+	desc.jitterOffset.y = p_params.jitter.y;
+	desc.motionVectorScale.x = float(p_params.internal_size.width);
+	desc.motionVectorScale.y = float(p_params.internal_size.height);
+	desc.renderSize.width = p_params.internal_size.width;
+	desc.renderSize.height = p_params.internal_size.height;
+	desc.upscaleSize.width = p_params.context->target_size.width;
+	desc.upscaleSize.height = p_params.context->target_size.height;
+	desc.enableSharpening = p_params.sharpness > 1e-6f;
+	desc.sharpness = p_params.sharpness;
+	desc.frameTimeDelta = p_params.delta_time * 1000.0f; // In milliseconds.
+	desc.preExposure = 1.0f;
+	desc.reset = p_params.context->reset;
+	desc.cameraNear = p_params.z_near;
+	desc.cameraFar = p_params.z_far;
+	desc.cameraFovAngleVertical = p_params.fovy;
+	desc.viewSpaceToMetersFactor = 1.0f;
+
+	p_params.context->reset = false;
+
+	const RD::CallbackResource resources[4] = {
+		{ p_params.color, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE },
+		{ p_params.depth, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE },
+		{ p_params.velocity, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE },
+		{ p_params.output, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE },
+	};
+	const Error err = RD::get_singleton()->driver_callback_add((RDD::DriverCallback)FSR4Effect::_callback, args, VectorView<RD::CallbackResource>(resources, 4));
+	if (err != OK) {
+		args_allocator.free(args);
+	}
+}
+
+void FSR4Effect::_callback(RDD *p_driver, RDD::CommandBufferID p_command_buffer, CallbackArgs *p_args) {
+	FSR4Effect *effect = p_args->effect;
+	p_args->desc.commandList = reinterpret_cast<void *>(p_driver->get_resource_native_handle(RDD::DRIVER_RESOURCE_COMMAND_BUFFER, p_command_buffer));
+	const ffxReturnCode_t result = effect->functions->dispatch(&p_args->context->context, &p_args->desc.header);
+	effect->args_allocator.free(p_args);
+	if (result != FFX_API_RETURN_OK) {
+		ERR_PRINT_ONCE(vformat("FSR 4 upscaling failed (error %d).", result));
+	}
+}
+
+FSR4Effect::FSR4Effect() {
+	if (!RD::get_singleton()->has_feature(RD::SUPPORTS_FSR4)) {
+		return;
+	}
+
+	const Error err = OS::get_singleton()->open_dynamic_library(get_library_path(), library);
+	ERR_FAIL_COND_MSG(err != OK, "Couldn't open the FSR 4 library: " + get_library_path());
+
+	void *create_context_ptr = nullptr;
+	void *destroy_context_ptr = nullptr;
+	void *query_ptr = nullptr;
+	void *dispatch_ptr = nullptr;
+	if (OS::get_singleton()->get_dynamic_library_symbol_handle(library, "ffxCreateContext", create_context_ptr) != OK ||
+			OS::get_singleton()->get_dynamic_library_symbol_handle(library, "ffxDestroyContext", destroy_context_ptr) != OK ||
+			OS::get_singleton()->get_dynamic_library_symbol_handle(library, "ffxQuery", query_ptr) != OK ||
+			OS::get_singleton()->get_dynamic_library_symbol_handle(library, "ffxDispatch", dispatch_ptr) != OK) {
+		OS::get_singleton()->close_dynamic_library(library);
+		library = nullptr;
+		return;
+	}
+
+	functions = memnew(Functions);
+	functions->create_context = (PfnFfxCreateContext)create_context_ptr;
+	functions->destroy_context = (PfnFfxDestroyContext)destroy_context_ptr;
+	functions->query = (PfnFfxQuery)query_ptr;
+	functions->dispatch = (PfnFfxDispatch)dispatch_ptr;
+	available = true;
+}
+
+FSR4Effect::~FSR4Effect() {
+	if (!pending_frees.is_empty()) {
+		vkDeviceWaitIdle((VkDevice)RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_LOGICAL_DEVICE));
+		for (const PendingFree &pending_free : pending_frees) {
+			_destroy_context(pending_free.context);
+		}
+	}
+	if (functions != nullptr) {
+		memdelete(functions);
+	}
+	if (library != nullptr) {
+		OS::get_singleton()->close_dynamic_library(library);
+	}
+}
+
+#endif // FSR4_ENABLED

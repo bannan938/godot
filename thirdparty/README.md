@@ -17,6 +17,21 @@ Files extracted from upstream source:
 - `LICENSE-MIT`
 
 
+## amd-fidelityfx
+
+- Upstream: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
+- Version: 2.4.0 (7539ae8b6568ad29ed78a753404351daf3b5cca7, 2026)
+- License: MIT
+
+Files extracted from `Kits/FidelityFX` in the upstream source:
+
+- `api/include/ffx_api.h`, `api/include/ffx_api_types.h` and `api/include/vk/ffx_api_vk.h`
+- `upscalers/include/ffx_upscale.h`
+- `LICENSE.txt` is taken from the header of these files
+
+These are only the headers. The library itself has another license and is not included.
+
+
 ## amd-fsr
 
 - Upstream: https://github.com/GPUOpen-Effects/FidelityFX-FSR
