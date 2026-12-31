@@ -131,6 +131,7 @@ public:
 
 	struct AORenderBuffers {
 		bool half_size = false;
+		RSE::EnvironmentSSAOType type = RSE::ENV_SSAO_TYPE_ASSAO;
 		int buffer_width;
 		int buffer_height;
 		int half_buffer_width;

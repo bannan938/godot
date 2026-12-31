@@ -1185,12 +1185,13 @@ void SSEffects::gather_ssao(RD::ComputeListID p_compute_list, const RID *p_ao_sl
 }
 
 void SSEffects::ao_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, AORenderBuffers &p_ssao_buffers, const AOSettings &p_settings) {
-	if (p_ssao_buffers.half_size != ssao_half_size) {
+	if (p_ssao_buffers.half_size != ssao_half_size || p_ssao_buffers.type != ssao_type) {
 		p_render_buffers->clear_context(RB_SCOPE_SSAO);
 		p_render_buffers->clear_context(RB_SCOPE_GTAO);
 	}
 
 	p_ssao_buffers.half_size = ssao_half_size;
+	p_ssao_buffers.type = ssao_type;
 	if (ssao_half_size) {
 		p_ssao_buffers.buffer_width = (p_settings.full_screen_size.x + 3) / 4;
 		p_ssao_buffers.buffer_height = (p_settings.full_screen_size.y + 3) / 4;
@@ -1593,7 +1594,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, AORend
 		gtao.base_push_constant.quality = MAX(0, ssao_quality - 1);
 		gtao.base_push_constant.size_multiplier = ssao_half_size ? 4 : 2;
 		gtao.base_push_constant.thickness_heuristic = 0.5f;
-		gtao.base_push_constant.fov_scale = p_projection.columns[0][0] * p_gtao_buffers.buffer_height;
+		gtao.base_push_constant.fov_scale = p_projection.columns[1][1] * p_gtao_buffers.buffer_height * 0.5;
 
 		// We are using our uniform cache so our uniform sets are automatically freed when our textures are freed.
 		// It also ensures that we're reusing the right cached entry in a multiview situation without us having to
