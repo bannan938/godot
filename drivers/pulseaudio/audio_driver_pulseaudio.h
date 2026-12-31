@@ -69,6 +69,7 @@ class AudioDriverPulseAudio : public AudioDriver {
 	unsigned int buffer_frames = 0;
 	unsigned int pa_buffer_size = 0;
 	int channels = 0;
+	int output_device_channels = 0; // As reported by PulseAudio.
 	int pa_ready = 0;
 	int pa_status = 0;
 	PackedStringArray pa_devices;
