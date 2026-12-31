@@ -9,7 +9,8 @@
 // Shadows of directional lights from hardware raytracing.
 // Each pixel sends rays from its surface towards each light. A light with a size gets rays to random points on its
 // disc, and the result is blended with the result of earlier frames, which is found by reprojecting the surface with
-// the previous camera. A light without a size needs one ray and no history.
+// the previous camera. A light without a size needs one ray and no history. If no light has a size, MODE_HARD
+// writes the mask that the scene shader reads directly.
 //
 // The soft shadows follow the idea of "Ray Traced Shadows: Maintaining Real-Time Frame Rates" by Boksansky, Wimmer
 // and Bittner (Ray Tracing Gems, 2019).
@@ -23,12 +24,16 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform accelerationStructureEXT tlas;
 layout(set = 0, binding = 1) uniform sampler2D source_depth;
+#ifdef MODE_HARD
+layout(rgba8, set = 0, binding = 4) uniform restrict writeonly image2D dest_image;
+#else
 // The visibility of each light, 1 where the surface is lit.
 layout(set = 0, binding = 2) uniform sampler2D source_history;
 // r: distance to the camera (negative: no surface), g: number of frames in the history.
 layout(set = 0, binding = 3) uniform sampler2D source_history_surface;
 layout(rgba16f, set = 0, binding = 4) uniform restrict writeonly image2D dest_image;
 layout(rg16f, set = 0, binding = 5) uniform restrict writeonly image2D dest_surface;
+#endif
 
 struct LightParams {
 	vec3 direction; // Towards the light.
@@ -87,7 +92,7 @@ uint hash(uint p_x) {
 // Returns 1 if nothing is between the origin and the light, otherwise 0.
 float trace_visibility(vec3 p_origin, vec3 p_direction, float p_length) {
 	rayQueryEXT ray_query;
-	rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsNoneEXT | gl_RayFlagsTerminateOnFirstHitEXT, CULL_MASK_SHADOW_CASTERS, p_origin, 0.0, p_direction, p_length);
+	rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, CULL_MASK_SHADOW_CASTERS, p_origin, 0.0, p_direction, p_length);
 	while (rayQueryProceedEXT(ray_query)) {
 		// Only surfaces that are not opaque come here. This is the place to test their alpha and to confirm the
 		// hit if they are solid at this point. Until then they cast no shadow.
@@ -105,7 +110,9 @@ void main() {
 	if (depth <= 0.0) {
 		// Sky.
 		imageStore(dest_image, pos, vec4(1.0));
+#ifndef MODE_HARD
 		imageStore(dest_surface, pos, vec4(-1.0, 0.0, 0.0, 0.0));
+#endif
 		return;
 	}
 
@@ -129,6 +136,7 @@ void main() {
 	vec3 world_pos = (params.view_to_world * vec4(view_pos, 1.0)).xyz;
 	vec3 geometry_normal = mat3(params.view_to_world) * geometry_normal_view;
 
+#ifndef MODE_HARD
 	// History.
 	vec4 history_visibility = vec4(0.0);
 	float history_length = 0.0;
@@ -168,6 +176,7 @@ void main() {
 	// Surfaces that just came into view have nothing to blend with, so they get more rays.
 	int soft_ray_count = history_length < 0.5 ? params.ray_count * 4 : params.ray_count;
 	history_length = min(history_length + 1.0, max(params.history_max, 1.0));
+#endif
 
 	// The rays start a little away from the surface. The distance grows with the distance to the camera, as the
 	// precision of the depth buffer falls and meshes are drawn with less detail than the acceleration structure has.
@@ -191,6 +200,7 @@ void main() {
 			continue;
 		}
 
+#ifndef MODE_HARD
 		vec3 tangent = normalize(cross(abs(light_direction.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), light_direction));
 		vec3 bitangent = cross(light_direction, tangent);
 		float lit = 0.0;
@@ -216,8 +226,11 @@ void main() {
 			lit = mix(history, lit, blend);
 		}
 		visibility[i] = lit;
+#endif
 	}
 
 	imageStore(dest_image, pos, visibility);
+#ifndef MODE_HARD
 	imageStore(dest_surface, pos, vec4(view_distance, history_length, 0.0, 0.0));
+#endif
 }

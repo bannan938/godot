@@ -75,10 +75,10 @@ public:
 	};
 
 private:
-	enum FilterMode {
-		FILTER_MODE_INTERMEDIATE,
-		FILTER_MODE_FINAL,
-		FILTER_MODE_MAX,
+	enum TraceMode {
+		TRACE_MODE_SOFT,
+		TRACE_MODE_HARD, // No light has a size. The mask is written without history and filter.
+		TRACE_MODE_MAX,
 	};
 
 	struct LightParams {
@@ -118,12 +118,12 @@ private:
 
 	RaytracedShadowsShaderRD trace_shader;
 	RID trace_shader_version;
-	PipelineDeferredRD trace_pipeline;
+	PipelineDeferredRD trace_pipelines[TRACE_MODE_MAX];
 	RID trace_params_buffer;
 
 	RaytracedShadowsFilterShaderRD filter_shader;
 	RID filter_shader_version;
-	PipelineDeferredRD filter_pipelines[FILTER_MODE_MAX];
+	PipelineDeferredRD filter_pipeline;
 
 	RID nearest_sampler;
 
