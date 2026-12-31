@@ -833,6 +833,11 @@
 		<constant name="SPECULAR_DISABLED" value="2" enum="SpecularMode">
 			No specular blob. This is slightly faster to render than other specular modes.
 		</constant>
+		<constant name="SPECULAR_HAIR" value="3" enum="SpecularMode">
+			Specular blob for hair and fur: two highlights that stretch across the strands. The first has the color of the light, the second is wider and tinted by [member albedo_color]. [member roughness] sets their width, and [member metallic_specular] their strength.
+			The strands run along the V axis of the texture coordinates, with the roots at V = 0. To change the direction, enable [member anisotropy_enabled] and use [member anisotropy_flowmap], or a negative [member anisotropy] for strands along the U axis. Apart from its sign, [member anisotropy] doesn't affect these highlights. The mesh needs tangents.
+			[b]Note:[/b] [AreaLight3D]s and materials with [constant SHADING_MODE_PER_VERTEX] use the same highlights as with [constant SPECULAR_SCHLICK_GGX].
+		</constant>
 		<constant name="BILLBOARD_DISABLED" value="0" enum="BillboardMode">
 			Billboard mode is disabled.
 		</constant>

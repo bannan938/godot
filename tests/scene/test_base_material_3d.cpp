@@ -79,6 +79,15 @@ TEST_CASE("[SceneTree][BaseMaterial3D] Sheen") {
 	}
 }
 
+TEST_CASE("[SceneTree][BaseMaterial3D] Hair specular mode") {
+	Ref<StandardMaterial3D> material;
+	material.instantiate();
+	CHECK(material->get_specular_mode() == BaseMaterial3D::SPECULAR_SCHLICK_GGX);
+
+	material->set("specular_mode", BaseMaterial3D::SPECULAR_HAIR);
+	CHECK(material->get_specular_mode() == BaseMaterial3D::SPECULAR_HAIR);
+}
+
 } // namespace TestBaseMaterial3D
 
 #endif // _3D_DISABLED
