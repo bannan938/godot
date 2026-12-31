@@ -152,6 +152,11 @@ public:
 		compilation_tasks.insert(p_key_hash, task_id);
 	}
 
+	// Returns true if the pipeline can be retrieved without waiting. Must be called from the same thread as 'get_pipeline'.
+	bool has_pipeline(uint32_t p_key_hash) {
+		return hash_map.has(p_key_hash) || (_add_new_pipelines_to_map() && hash_map.has(p_key_hash));
+	}
+
 	void wait_for_pipeline(uint32_t p_key_hash) {
 		WorkerThreadPool::TaskID task_id_to_wait = WorkerThreadPool::INVALID_TASK_ID;
 
