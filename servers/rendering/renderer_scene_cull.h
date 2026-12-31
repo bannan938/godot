@@ -889,7 +889,7 @@ public:
 
 	struct InstanceCullResult {
 		PagedArray<RenderGeometryInstance *> geometry_instances;
-		PagedArray<RenderGeometryInstance *> raytracing_geometry_instances;
+		PagedArray<RenderGeometryInstance *> raytracing_geometry_instances[RendererSceneRender::RAYTRACING_INSTANCE_MASK_MAX - 1];
 		PagedArray<Instance *> lights;
 		PagedArray<RID> light_instances;
 		PagedArray<RID> lightmaps;
@@ -908,7 +908,9 @@ public:
 
 		void clear() {
 			geometry_instances.clear();
-			raytracing_geometry_instances.clear();
+			for (PagedArray<RenderGeometryInstance *> &instances : raytracing_geometry_instances) {
+				instances.clear();
+			}
 			lights.clear();
 			light_instances.clear();
 			lightmaps.clear();
@@ -934,7 +936,9 @@ public:
 
 		void reset() {
 			geometry_instances.reset();
-			raytracing_geometry_instances.reset();
+			for (PagedArray<RenderGeometryInstance *> &instances : raytracing_geometry_instances) {
+				instances.reset();
+			}
 			lights.reset();
 			light_instances.reset();
 			lightmaps.reset();
@@ -960,7 +964,9 @@ public:
 
 		void append_from(InstanceCullResult &p_cull_result) {
 			geometry_instances.merge_unordered(p_cull_result.geometry_instances);
-			raytracing_geometry_instances.merge_unordered(p_cull_result.raytracing_geometry_instances);
+			for (uint32_t i = 0; i < std_size(raytracing_geometry_instances); i++) {
+				raytracing_geometry_instances[i].merge_unordered(p_cull_result.raytracing_geometry_instances[i]);
+			}
 			lights.merge_unordered(p_cull_result.lights);
 			light_instances.merge_unordered(p_cull_result.light_instances);
 			lightmaps.merge_unordered(p_cull_result.lightmaps);
@@ -987,7 +993,9 @@ public:
 
 		void init(PagedArrayPool<RID> *p_rid_pool, PagedArrayPool<RenderGeometryInstance *> *p_geometry_instance_pool, PagedArrayPool<Instance *> *p_instance_pool) {
 			geometry_instances.set_page_pool(p_geometry_instance_pool);
-			raytracing_geometry_instances.set_page_pool(p_geometry_instance_pool);
+			for (PagedArray<RenderGeometryInstance *> &instances : raytracing_geometry_instances) {
+				instances.set_page_pool(p_geometry_instance_pool);
+			}
 			light_instances.set_page_pool(p_rid_pool);
 			lights.set_page_pool(p_instance_pool);
 			lightmaps.set_page_pool(p_rid_pool);
@@ -1144,9 +1152,14 @@ public:
 
 		Frustum frustum;
 
-		// Hardware raytracing: the camera frustum, enlarged by the distance that rays can reach.
+		// Hardware raytracing. Rays from visible surfaces can hit what the camera doesn't see.
 		bool raytracing_enabled = false;
-		Frustum raytracing_frustum;
+		// The camera frustum, enlarged by the distance that rays can reach in any direction.
+		bool raytracing_visible_enabled = false;
+		Frustum raytracing_visible_frustum;
+		// The camera frustum, swept towards the directional lights with shadows by the distance that shadow rays can reach.
+		bool raytracing_shadow_enabled = false;
+		Frustum raytracing_shadow_frustum;
 	} cull;
 
 	static bool _directional_shadow_cascade_covers(const Cull::Shadow::Cascade &p_cascade, const Basis &p_light_basis, real_t p_texture_size, const Vector3 *p_endpoints);

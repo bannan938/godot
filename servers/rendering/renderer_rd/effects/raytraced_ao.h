@@ -83,7 +83,8 @@ private:
 		uint32_t frame;
 
 		float radius;
-		float pad[3];
+		uint32_t orthogonal;
+		float pad[2];
 	};
 
 	struct FilterPushConstant {

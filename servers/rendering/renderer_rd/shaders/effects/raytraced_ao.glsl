@@ -33,13 +33,16 @@ layout(set = 0, binding = 5, std140) uniform Params {
 	uint frame;
 
 	float radius;
+	bool orthogonal;
 	float pad0;
 	float pad1;
-	float pad2;
 }
 params;
 
 #define M_TAU 6.28318530718
+
+// Instances that are drawn in the view, as opposed to those that only cast shadows.
+#define INSTANCE_MASK_VISIBLE 0x01
 
 vec3 view_position(ivec2 p_pos, float p_depth) {
 	vec2 uv = (vec2(p_pos) + 0.5) / vec2(params.screen_size);
@@ -63,7 +66,7 @@ uint hash(uint p_x) {
 // Occlusion of one ray: 1 for a hit at the surface, falling to 0 at the end of the ray.
 float trace_occlusion(vec3 p_origin, vec3 p_direction) {
 	rayQueryEXT ray_query;
-	rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsOpaqueEXT, 0xFF, p_origin, 0.0, p_direction, params.radius);
+	rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsOpaqueEXT, INSTANCE_MASK_VISIBLE, p_origin, 0.0, p_direction, params.radius);
 	while (rayQueryProceedEXT(ray_query)) {
 	}
 	if (rayQueryGetIntersectionTypeEXT(ray_query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
@@ -98,7 +101,8 @@ void main() {
 	vec3 dx = abs(left.z) < abs(right.z) ? -left : right;
 	vec3 dy = abs(up.z) < abs(down.z) ? -up : down;
 	vec3 geometry_normal_view = normalize(cross(dy, dx));
-	if (dot(geometry_normal_view, view_pos) > 0.0) {
+	// It faces the camera. With an orthogonal camera all pixels are seen from the same direction.
+	if (dot(geometry_normal_view, params.orthogonal ? vec3(0.0, 0.0, -1.0) : view_pos) > 0.0) {
 		geometry_normal_view = -geometry_normal_view;
 	}
 

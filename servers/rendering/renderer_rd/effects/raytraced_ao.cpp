@@ -125,6 +125,7 @@ void RaytracedAO::process(Ref<RenderSceneBuffersRD> p_render_buffers, History &r
 		params.ray_count = CLAMP(p_settings.ray_count, 1, 16);
 		params.frame = r_history.frame;
 		params.radius = MAX(p_settings.radius, 0.01);
+		params.orthogonal = p_projection.is_orthogonal();
 		RD::get_singleton()->buffer_update(trace_params_buffer, 0, sizeof(TraceParams), &params);
 	}
 

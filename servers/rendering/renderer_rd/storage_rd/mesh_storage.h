@@ -680,7 +680,6 @@ private:
 	bool raytracing_compressed_positions_supported = false;
 	uint32_t raytracing_triangles_per_frame = 0;
 	LocalVector<Mesh::Surface *> raytracing_blas_queue;
-	uint32_t raytracing_blas_queue_position = 0;
 	uint64_t raytracing_last_update_frame = UINT64_MAX;
 
 	RID _raytracing_blas_create(const Mesh::Surface *p_surface, RID p_vertex_buffer, bool p_static);

@@ -3357,9 +3357,19 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 			if (cull_data.cull->raytracing_enabled) {
 				// Geometry for hardware raytracing. Occlusion culling is left out on purpose: what the camera can't see can still be hit by a ray.
 				uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
-				if (base_type == RSE::INSTANCE_MESH && LAYER_CHECK && IN_FRUSTUM(cull_data.cull->raytracing_frustum) && VIS_CHECK) {
-					cull_result.raytracing_geometry_instances.push_back(idata.instance_geometry);
-					mesh_visible = true;
+				if (base_type == RSE::INSTANCE_MESH && VIS_CHECK) {
+					uint32_t mask = 0;
+					if (cull_data.cull->raytracing_visible_enabled && LAYER_CHECK && !(idata.flags & InstanceData::FLAG_CAST_SHADOWS_ONLY) && IN_FRUSTUM(cull_data.cull->raytracing_visible_frustum)) {
+						mask |= RendererSceneRender::RAYTRACING_INSTANCE_MASK_VISIBLE;
+					}
+					// As with shadow maps, the layers of the camera don't decide what casts a shadow.
+					if (cull_data.cull->raytracing_shadow_enabled && (idata.flags & InstanceData::FLAG_CAST_SHADOWS) && IN_FRUSTUM(cull_data.cull->raytracing_shadow_frustum)) {
+						mask |= RendererSceneRender::RAYTRACING_INSTANCE_MASK_SHADOW_CASTER;
+					}
+					if (mask != 0) {
+						cull_result.raytracing_geometry_instances[mask - 1].push_back(idata.instance_geometry);
+						mesh_visible = true;
+					}
 				}
 			}
 
@@ -3487,7 +3497,9 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	Vector<Plane> planes = p_camera_data->main_projection.get_projection_planes(p_camera_data->main_transform);
 	cull.frustum = Frustum(planes);
 
-	cull.raytracing_enabled = false;
+	cull.raytracing_visible_enabled = false;
+	cull.raytracing_shadow_enabled = false;
+	float raytracing_shadow_range = 0.0;
 	if (p_reflection_probe.is_null()) {
 		const float raytracing_range = scene_render->raytracing_get_range(p_render_buffers, p_environment);
 		if (raytracing_range > 0.0) {
@@ -3495,9 +3507,10 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			for (Plane &plane : raytracing_planes) {
 				plane.d += raytracing_range;
 			}
-			cull.raytracing_frustum = Frustum(raytracing_planes);
-			cull.raytracing_enabled = true;
+			cull.raytracing_visible_frustum = Frustum(raytracing_planes);
+			cull.raytracing_visible_enabled = true;
 		}
+		raytracing_shadow_range = scene_render->raytracing_get_directional_shadow_range(p_render_buffers);
 	}
 
 	Vector<RID> directional_lights;
@@ -3548,7 +3561,23 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			cull.shadow_frame = frame;
 			cull.shadow_atlas_count = lights_with_shadow.size();
 		}
+
+		if (raytracing_shadow_range > 0.0 && lights_with_shadow.size() > 0) {
+			// What a ray from a visible surface towards a light can hit is inside the camera frustum, swept towards that light.
+			// Moving the planes that face a light is a little larger than that, and it is one frustum for all lights.
+			Vector<Plane> raytracing_planes = planes;
+			for (Plane &plane : raytracing_planes) {
+				real_t facing = 0.0;
+				for (const Instance *light : lights_with_shadow) {
+					facing = MAX(facing, plane.normal.dot(light->transform.basis.get_column(Vector3::AXIS_Z).normalized()));
+				}
+				plane.d += facing * raytracing_shadow_range;
+			}
+			cull.raytracing_shadow_frustum = Frustum(raytracing_planes);
+			cull.raytracing_shadow_enabled = true;
+		}
 	}
+	cull.raytracing_enabled = cull.raytracing_visible_enabled || cull.raytracing_shadow_enabled;
 
 	{ //sdfgi
 		cull.sdfgi.region_count = 0;
@@ -3873,7 +3902,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	}
 
 	RENDER_TIMESTAMP("Render 3D Scene");
-	scene_render->raytracing_set_instances(cull.raytracing_enabled ? &scene_cull_result.raytracing_geometry_instances : nullptr);
+	scene_render->raytracing_set_instances(cull.raytracing_enabled ? scene_cull_result.raytracing_geometry_instances : nullptr);
 	scene_render->render_scene(p_render_buffers, p_camera_data, prev_camera_data, scene_cull_result.geometry_instances, scene_cull_result.light_instances, scene_cull_result.reflections, scene_cull_result.voxel_gi_instances, scene_cull_result.decals, scene_cull_result.lightmaps, scene_cull_result.fog_volumes, p_environment, camera_attributes, p_compositor, p_shadow_atlas, occluders_tex, p_reflection_probe.is_valid() ? RID() : scenario->reflection_atlas, p_reflection_probe, p_reflection_probe_pass, p_screen_mesh_lod_threshold, render_shadow_data, max_shadows_used, render_sdfgi_data, cull.sdfgi.region_count, p_window_output_max_value, &sdfgi_update_data, r_render_info);
 
 	if (p_viewport.is_valid()) {

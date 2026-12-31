@@ -927,6 +927,7 @@ protected:
 	virtual RID _render_buffers_get_velocity_texture(Ref<RenderSceneBuffersRD> p_render_buffers) override;
 
 	virtual float raytracing_get_range(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment) override;
+	virtual float raytracing_get_directional_shadow_range(const Ref<RenderSceneBuffers> &p_render_buffers) override;
 	virtual void raytracing_set_instances(const PagedArray<RenderGeometryInstance *> *p_instances) override;
 
 	virtual void environment_set_ssao_quality(RSE::EnvironmentSSAOQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) override;

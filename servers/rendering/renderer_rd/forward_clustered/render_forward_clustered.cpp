@@ -1682,6 +1682,11 @@ float RenderForwardClustered::raytracing_get_range(const Ref<RenderSceneBuffers>
 	return MAX(environment_get_ssao_radius(p_environment), 0.01);
 }
 
+float RenderForwardClustered::raytracing_get_directional_shadow_range(const Ref<RenderSceneBuffers> &p_render_buffers) {
+	// No effect traces rays towards lights yet.
+	return 0.0;
+}
+
 void RenderForwardClustered::raytracing_set_instances(const PagedArray<RenderGeometryInstance *> *p_instances) {
 	raytracing_instances = p_instances;
 }
@@ -1697,42 +1702,51 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 
 	raytracing_tlas_instances.clear();
 
-	for (uint32_t i = 0; i < (uint32_t)raytracing_instances->size(); i++) {
-		const GeometryInstanceForwardClustered *inst = static_cast<const GeometryInstanceForwardClustered *>((*raytracing_instances)[i]);
-		if (inst->data->base_type != RSE::INSTANCE_MESH) {
-			continue;
-		}
-
-		for (const GeometryInstanceSurfaceDataCache *surf = inst->surface_caches; surf != nullptr; surf = surf->next) {
-			if (!(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE) || surf->primitive != RSE::PRIMITIVE_TRIANGLES) {
-				continue;
-			}
-			// Surfaces with holes cut by the material, and surfaces that the material moves, don't match their acceleration structure.
-			const SceneShaderForwardClustered::ShaderData *shader = surf->shader;
-			if (shader->uses_alpha_clip || shader->uses_discard || shader->uses_vertex || shader->uses_position || shader->writes_modelview_or_projection || shader->uses_point_size) {
+	for (uint32_t mask = 1; mask < RAYTRACING_INSTANCE_MASK_MAX; mask++) {
+		const PagedArray<RenderGeometryInstance *> &instances = raytracing_instances[mask - 1];
+		for (uint32_t i = 0; i < (uint32_t)instances.size(); i++) {
+			const GeometryInstanceForwardClustered *inst = static_cast<const GeometryInstanceForwardClustered *>(instances[i]);
+			if (inst->data->base_type != RSE::INSTANCE_MESH) {
 				continue;
 			}
 
-			RD::AccelerationStructureInstance tlas_instance;
-			tlas_instance.transform = inst->transform;
-			if (inst->mesh_instance.is_valid() && mesh_storage->mesh_instance_surface_is_deformed(inst->mesh_instance, surf->surface_index)) {
-				tlas_instance.blas = mesh_storage->mesh_instance_surface_get_raytracing_blas(inst->mesh_instance, surf->surface_index);
-			} else {
-				tlas_instance.blas = mesh_storage->mesh_surface_get_raytracing_blas(surf->surface);
-				if (mesh_storage->mesh_surface_get_format(surf->surface) & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
-					// Compressed positions are stored relative to the AABB of the surface.
-					const AABB aabb = mesh_storage->mesh_surface_get_aabb(surf->surface);
-					tlas_instance.transform.translate_local(aabb.position);
-					tlas_instance.transform.basis.scale_local(aabb.size);
+			for (const GeometryInstanceSurfaceDataCache *surf = inst->surface_caches; surf != nullptr; surf = surf->next) {
+				if (!(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE) || surf->primitive != RSE::PRIMITIVE_TRIANGLES) {
+					continue;
 				}
-			}
-			if (tlas_instance.blas.is_null()) {
-				// Not built yet, or of a kind that can't be built.
-				continue;
-			}
+				// Surfaces with holes cut by the material, and surfaces that the material moves, don't match their acceleration structure.
+				const SceneShaderForwardClustered::ShaderData *shader = surf->shader;
+				if (shader->uses_alpha_clip || shader->uses_discard || shader->uses_vertex || shader->uses_position || shader->writes_modelview_or_projection || shader->uses_point_size) {
+					continue;
+				}
 
-			tlas_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT | RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT;
-			raytracing_tlas_instances.push_back(tlas_instance);
+				RD::AccelerationStructureInstance tlas_instance;
+				tlas_instance.transform = inst->transform;
+				if (inst->mesh_instance.is_valid() && mesh_storage->mesh_instance_surface_is_deformed(inst->mesh_instance, surf->surface_index)) {
+					tlas_instance.blas = mesh_storage->mesh_instance_surface_get_raytracing_blas(inst->mesh_instance, surf->surface_index);
+				} else {
+					tlas_instance.blas = mesh_storage->mesh_surface_get_raytracing_blas(surf->surface);
+					if (mesh_storage->mesh_surface_get_format(surf->surface) & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
+						// Compressed positions are stored relative to the AABB of the surface.
+						const AABB aabb = mesh_storage->mesh_surface_get_aabb(surf->surface);
+						tlas_instance.transform.translate_local(aabb.position);
+						tlas_instance.transform.basis.scale_local(aabb.size);
+					}
+				}
+				if (tlas_instance.blas.is_null()) {
+					// Not built yet, or of a kind that can't be built.
+					continue;
+				}
+				// A transform that can't be inverted is not allowed in an acceleration structure. Hiding an object with a scale of zero is common.
+				const real_t determinant = tlas_instance.transform.basis.determinant();
+				if (determinant == 0.0 || !Math::is_finite(determinant)) {
+					continue;
+				}
+
+				tlas_instance.mask = uint8_t(mask);
+				tlas_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT | RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT;
+				raytracing_tlas_instances.push_back(tlas_instance);
+			}
 		}
 	}
 
@@ -1997,8 +2011,12 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			ss_effects->allocate_last_frame_buffer(rb, p_use_ssil, p_use_ssr);
 		}
 
+		// Hardware raytracing. The effects that trace rays share one acceleration structure, which is built here if one of them is used.
+		const bool want_raytraced_ao = p_use_ssao && _raytraced_ao_is_used(rb, p_render_data->environment);
+		const bool tlas_ready = want_raytraced_ao && _raytracing_update_tlas(rb_data);
+
 		// Raytraced ambient occlusion takes the place of SSAO. It falls back to SSAO if the acceleration structure can't be made.
-		const bool use_raytraced_ao = p_use_ssao && _raytraced_ao_is_used(rb, p_render_data->environment) && _raytracing_update_tlas(rb_data);
+		const bool use_raytraced_ao = want_raytraced_ao && tlas_ready;
 		if (use_raytraced_ao) {
 			_process_raytraced_ao(rb, rb_data, p_render_data->environment, p_normal_roughness_slices[0], p_render_data->scene_data);
 		}

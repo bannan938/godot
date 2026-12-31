@@ -1228,7 +1228,11 @@ RID MeshStorage::_raytracing_blas_create(const Mesh::Surface *p_surface, RID p_v
 	if (p_surface->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
 		// The positions are relative to the AABB of the surface, which goes into the transform of the instance.
 		// Skinning does not handle compressed positions, so importers do not compress deformed surfaces.
-		if (!raytracing_compressed_positions_supported || !p_static) {
+		if (!raytracing_compressed_positions_supported) {
+			WARN_PRINT_ONCE("The rendering device can't build acceleration structures from 16-bit vertex positions. Meshes with compressed attributes are left out of raytracing.");
+			return RID();
+		}
+		if (!p_static) {
 			return RID();
 		}
 		geometry.vertex_format = RD::DATA_FORMAT_R16G16B16A16_UNORM;
@@ -1258,7 +1262,7 @@ RID MeshStorage::_raytracing_blas_create(const Mesh::Surface *p_surface, RID p_v
 
 void MeshStorage::_raytracing_surface_free(Mesh::Surface *p_surface) {
 	if (p_surface->blas_state == Mesh::Surface::BLAS_STATE_QUEUED) {
-		for (uint32_t i = raytracing_blas_queue_position; i < raytracing_blas_queue.size(); i++) {
+		for (uint32_t i = 0; i < raytracing_blas_queue.size(); i++) {
 			if (raytracing_blas_queue[i] == p_surface) {
 				raytracing_blas_queue[i] = nullptr;
 				break;
@@ -1318,8 +1322,9 @@ void MeshStorage::raytracing_update() {
 	raytracing_last_update_frame = frame;
 
 	uint32_t triangles_left = raytracing_triangles_per_frame;
-	while (raytracing_blas_queue_position < raytracing_blas_queue.size()) {
-		Mesh::Surface *s = raytracing_blas_queue[raytracing_blas_queue_position];
+	uint32_t position = 0;
+	while (position < raytracing_blas_queue.size()) {
+		Mesh::Surface *s = raytracing_blas_queue[position];
 		if (s != nullptr) {
 			// Always build one surface, so that surfaces larger than the budget are built too.
 			const uint32_t triangles = (s->index_count > 0 ? s->index_count : s->vertex_count) / 3;
@@ -1347,13 +1352,15 @@ void MeshStorage::raytracing_update() {
 				s->blas_state = Mesh::Surface::BLAS_STATE_UNSUPPORTED;
 			}
 		}
-		raytracing_blas_queue_position++;
+		position++;
 	}
 
-	if (raytracing_blas_queue_position == raytracing_blas_queue.size()) {
-		raytracing_blas_queue.clear();
-		raytracing_blas_queue_position = 0;
+	// What is left waits for the next frame, at the front of the queue.
+	const uint32_t left = raytracing_blas_queue.size() - position;
+	for (uint32_t i = 0; i < left; i++) {
+		raytracing_blas_queue[i] = raytracing_blas_queue[position + i];
 	}
+	raytracing_blas_queue.resize(left);
 }
 
 void MeshStorage::update_mesh_instances() {
