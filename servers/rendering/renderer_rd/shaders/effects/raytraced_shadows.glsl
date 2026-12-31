@@ -79,8 +79,8 @@ vec3 view_position(ivec2 p_pos, float p_depth) {
 	return view.xyz / view.w;
 }
 
-vec3 view_position(ivec2 p_pos) {
-	return view_position(p_pos, texelFetch(source_depth, clamp(p_pos, ivec2(0), params.screen_size - 1), 0).r);
+float raw_depth(ivec2 p_pos) {
+	return texelFetch(source_depth, clamp(p_pos, ivec2(0), params.screen_size - 1), 0).r;
 }
 
 uint hash(uint p_x) {
@@ -149,14 +149,18 @@ void main() {
 	vec3 view_pos = view_position(pos, depth);
 	float view_distance = length(view_pos);
 
-	// The normal of the geometry, from the depth buffer. For each axis the neighbor that is closer in depth is used,
-	// so that the normal doesn't bend at the edges of objects.
-	vec3 left = view_position(pos + ivec2(-1, 0)) - view_pos;
-	vec3 right = view_position(pos + ivec2(1, 0)) - view_pos;
-	vec3 up = view_position(pos + ivec2(0, -1)) - view_pos;
-	vec3 down = view_position(pos + ivec2(0, 1)) - view_pos;
-	vec3 dx = abs(left.z) < abs(right.z) ? -left : right;
-	vec3 dy = abs(up.z) < abs(down.z) ? -up : down;
+	// The normal of the geometry, from the depth buffer. On each axis the two pixels on one side of this one are
+	// used, on the side where they lie on a line with it. The depth buffer is linear on the screen for a flat surface,
+	// so this side is the one that is on the same surface. Near an edge, a normal mixed from two surfaces would
+	// move the start of the rays into the object.
+	float depth_left = raw_depth(pos + ivec2(-1, 0));
+	float depth_right = raw_depth(pos + ivec2(1, 0));
+	float depth_up = raw_depth(pos + ivec2(0, -1));
+	float depth_down = raw_depth(pos + ivec2(0, 1));
+	bool use_left = abs(2.0 * depth_left - raw_depth(pos + ivec2(-2, 0)) - depth) < abs(2.0 * depth_right - raw_depth(pos + ivec2(2, 0)) - depth);
+	bool use_up = abs(2.0 * depth_up - raw_depth(pos + ivec2(0, -2)) - depth) < abs(2.0 * depth_down - raw_depth(pos + ivec2(0, 2)) - depth);
+	vec3 dx = use_left ? view_pos - view_position(pos + ivec2(-1, 0), depth_left) : view_position(pos + ivec2(1, 0), depth_right) - view_pos;
+	vec3 dy = use_up ? view_pos - view_position(pos + ivec2(0, -1), depth_up) : view_position(pos + ivec2(0, 1), depth_down) - view_pos;
 	vec3 geometry_normal_view = normalize(cross(dy, dx));
 	// The normal points to the camera. With an orthogonal camera all pixels look along the same direction.
 	if (dot(geometry_normal_view, params.orthogonal ? vec3(0.0, 0.0, -1.0) : view_pos) > 0.0) {
