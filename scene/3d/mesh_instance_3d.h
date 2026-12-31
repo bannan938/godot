@@ -31,8 +31,10 @@
 #pragma once
 
 #include "core/templates/local_vector.h"
+#include "core/variant/type_info.h"
 #include "scene/3d/visual_instance_3d.h"
 #include "scene/resources/mesh.h"
+#include "servers/rendering/rendering_server_enums.h"
 
 #ifndef NAVIGATION_3D_DISABLED
 class NavigationMesh;
@@ -44,12 +46,20 @@ class SkinReference;
 class MeshInstance3D : public GeometryInstance3D {
 	GDCLASS(MeshInstance3D, GeometryInstance3D);
 
+public:
+	enum MeshSkinningMethod {
+		MESH_SKINNING_METHOD_LINEAR_BLEND = RSE::MESH_SKINNING_METHOD_LINEAR_BLEND,
+		MESH_SKINNING_METHOD_DUAL_QUATERNION = RSE::MESH_SKINNING_METHOD_DUAL_QUATERNION,
+		MESH_SKINNING_METHOD_DUAL_QUATERNION_SCALED = RSE::MESH_SKINNING_METHOD_DUAL_QUATERNION_SCALED,
+	};
+
 protected:
 	Ref<Mesh> mesh;
 	Ref<Skin> skin;
 	Ref<Skin> skin_internal;
 	Ref<SkinReference> skin_ref;
 	NodePath skeleton_path;
+	MeshSkinningMethod skinning_method = MESH_SKINNING_METHOD_LINEAR_BLEND;
 
 	LocalVector<float> blend_shape_tracks;
 	HashMap<StringName, int> blend_shape_properties;
@@ -86,6 +96,9 @@ public:
 
 	void set_skeleton_path(const NodePath &p_skeleton);
 	NodePath get_skeleton_path();
+
+	void set_skinning_method(MeshSkinningMethod p_method);
+	MeshSkinningMethod get_skinning_method() const;
 
 	Ref<SkinReference> get_skin_reference() const;
 
@@ -136,3 +149,5 @@ public:
 
 	MeshInstance3D();
 };
+
+VARIANT_ENUM_CAST(MeshInstance3D::MeshSkinningMethod);

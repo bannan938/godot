@@ -167,6 +167,12 @@ Copyright: 2014-2015, NVIDIA CORPORATION
  2017 Simon Rodriguez
 License: BSD-3-clause and Expat
 
+Files: servers/rendering/renderer_rd/shaders/skeleton.glsl
+  drivers/gles3/shaders/skeleton.glsl
+Comment: Dual quaternion skinning, adapted from dqconv.c and dqs.cg by Ladislav Kavan
+Copyright: 2006-2007, University of Dublin, Trinity College
+License: Zlib
+
 Files: servers/rendering/renderer_rd/shaders/effects/ss_effects_downsample.glsl
  servers/rendering/renderer_rd/shaders/effects/ssao_blur.glsl
  servers/rendering/renderer_rd/shaders/effects/ssao_importance_map.glsl
