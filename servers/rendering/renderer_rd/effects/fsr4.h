@@ -87,7 +87,7 @@ public:
 	static String get_library_path(bool p_d3d12);
 
 	bool is_available() const { return available; }
-	FSR4Context *create_context(Size2i p_internal_size, Size2i p_target_size);
+	FSR4Context *create_context(Size2i p_max_internal_size, Size2i p_target_size, bool p_dynamic_resolution);
 	bool needs_reactive_mask(const FSR4Context *p_context) const; // Only versions before FSR 4 use the mask.
 	void free_context(FSR4Context *p_context);
 	void upscale(const Parameters &p_params);

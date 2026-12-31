@@ -106,6 +106,12 @@
 				Returns rendering statistics of the given type.
 			</description>
 		</method>
+		<method name="get_scaling_3d_dynamic_scale" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the 3D scale that the viewport renders with. This is [member scaling_3d_scale], unless the viewport chooses the scale itself. See [member scaling_3d_dynamic_target_gpu_time].
+			</description>
+		</method>
 		<method name="get_screen_transform" qualifiers="const">
 			<return type="Transform2D" />
 			<description>
@@ -424,6 +430,24 @@
 		<member name="positional_shadow_atlas_size" type="int" setter="set_positional_shadow_atlas_size" getter="get_positional_shadow_atlas_size" default="2048">
 			The shadow atlas's resolution (used for omni and spot lights). The final value is rounded up to the nearest power of 2.
 			[b]Note:[/b] If this is set to [code]0[/code], no positional shadows will be visible at all. This can improve performance significantly on low-end systems by reducing both the CPU and GPU load (as fewer draw calls are needed to draw the scene without shadows).
+		</member>
+		<member name="scaling_3d_dynamic" type="bool" setter="set_scaling_3d_dynamic" getter="is_scaling_3d_dynamic" default="false">
+			If [code]true[/code], the viewport is prepared for [member scaling_3d_scale] being changed often while the project runs, for example to follow the load on the GPU. The upscaler then keeps its state when the scale changes, which avoids a stall and a frame without history. Only [constant SCALING_3D_MODE_FSR2] and [constant SCALING_3D_MODE_FSR4] make use of this. In other modes, the property has no effect.
+			The upscaler is set up for a scale of [code]1.0[/code] in this case, so it can use more video memory at lower scales than it does otherwise. At 2560×1440 and a scale of [code]0.5[/code], this was measured as 130 MiB more with FSR 2.2, and as no difference with FSR 4.
+			To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/dynamic] project setting.
+			If [member scaling_3d_dynamic_target_gpu_time] is above [code]0.0[/code], the viewport also chooses the scale itself.
+			[b]Note:[/b] The 3D render buffers are still created again whenever the scale changes. Change the scale in a few fixed steps and not every frame.
+		</member>
+		<member name="scaling_3d_dynamic_min_scale" type="float" setter="set_scaling_3d_dynamic_min_scale" getter="get_scaling_3d_dynamic_min_scale" default="0.5">
+			The lowest 3D scale that the viewport chooses by itself. See [member scaling_3d_dynamic_target_gpu_time].
+			To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/dynamic_min_scale] project setting.
+		</member>
+		<member name="scaling_3d_dynamic_target_gpu_time" type="float" setter="set_scaling_3d_dynamic_target_gpu_time" getter="get_scaling_3d_dynamic_target_gpu_time" default="0.0">
+			The time in milliseconds that the GPU may take to render this viewport. If this is above [code]0.0[/code] and [member scaling_3d_dynamic] is [code]true[/code], the viewport lowers its 3D scale when rendering takes longer than this, and raises it again when there is enough time to spare. The scale moves in fixed steps between [member scaling_3d_dynamic_min_scale] and [member scaling_3d_scale]. Use [method get_scaling_3d_dynamic_scale] to get the scale in use.
+			Only the time on the GPU counts, and only that of this viewport. Frames that take long on the CPU do not lower the scale. Choose a target somewhat below the frame time that is wanted, to leave time for other viewports and for presenting the frame.
+			To control this property on the root viewport, set the [member ProjectSettings.rendering/scaling_3d/dynamic_target_gpu_time] project setting.
+			[b]Note:[/b] Only supported with [constant SCALING_3D_MODE_FSR2] and [constant SCALING_3D_MODE_FSR4].
+			[b]Note:[/b] A GPU that is not fully used may lower its clock speed to save power, for example when the frame rate is limited. The measured time then goes up and can reach the target although the GPU has time to spare, which lowers the scale more than needed.
 		</member>
 		<member name="scaling_3d_mode" type="int" setter="set_scaling_3d_mode" getter="get_scaling_3d_mode" enum="Viewport.Scaling3DMode" default="0">
 			Sets scaling 3D mode. Bilinear scaling renders at different resolution to either undersample or supersample the viewport. FidelityFX Super Resolution 1.0, abbreviated to FSR, is an upscaling technology that produces high quality images at fast framerates by using a spatially aware upscaling algorithm. FSR is slightly more expensive than bilinear, but it produces significantly higher image quality. FSR should be used where possible.

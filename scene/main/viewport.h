@@ -325,6 +325,9 @@ private:
 
 	Scaling3DMode scaling_3d_mode = SCALING_3D_MODE_BILINEAR;
 	float scaling_3d_scale = 1.0;
+	bool scaling_3d_dynamic = false;
+	float scaling_3d_dynamic_target_gpu_time = 0.0f;
+	float scaling_3d_dynamic_min_scale = 0.5f;
 	float fsr_sharpness = 0.2f;
 	float texture_mipmap_bias = 0.0f;
 	AnisotropicFiltering anisotropic_filtering_level = ANISOTROPY_4X;
@@ -610,6 +613,17 @@ public:
 
 	void set_scaling_3d_scale(float p_scaling_3d_scale);
 	float get_scaling_3d_scale() const;
+
+	void set_scaling_3d_dynamic(bool p_enabled);
+	bool is_scaling_3d_dynamic() const;
+
+	void set_scaling_3d_dynamic_target_gpu_time(float p_time);
+	float get_scaling_3d_dynamic_target_gpu_time() const;
+
+	void set_scaling_3d_dynamic_min_scale(float p_min_scale);
+	float get_scaling_3d_dynamic_min_scale() const;
+
+	float get_scaling_3d_dynamic_scale() const;
 
 	void set_fsr_sharpness(float p_fsr_sharpness);
 	float get_fsr_sharpness() const;

@@ -105,17 +105,55 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_voxelgi() 
 	}
 }
 
+Size2i RenderForwardClustered::RenderBufferDataForwardClustered::_get_upscaler_max_internal_size() const {
+	// With dynamic scaling, the context is made for the largest internal size, so that it can be kept when the scale changes.
+	return render_buffers->get_scaling_3d_dynamic() ? render_buffers->get_target_size() : render_buffers->get_internal_size();
+}
+
+bool RenderForwardClustered::RenderBufferDataForwardClustered::_can_keep_upscaler_context() const {
+	if (render_buffers == nullptr || !render_buffers->get_scaling_3d_dynamic() || !upscaler_dynamic) {
+		return false;
+	}
+	const Size2i internal_size = render_buffers->get_internal_size();
+	return upscaler_target_size == render_buffers->get_target_size() && internal_size.width <= upscaler_max_internal_size.width && internal_size.height <= upscaler_max_internal_size.height;
+}
+
+void RenderForwardClustered::RenderBufferDataForwardClustered::_free_fsr2_context() {
+	if (fsr2_context) {
+		memdelete(fsr2_context);
+		fsr2_context = nullptr;
+	}
+}
+
+void RenderForwardClustered::RenderBufferDataForwardClustered::_free_fsr4_context() {
+#ifdef FSR4_ENABLED
+	if (fsr4_context) {
+		fsr4_effect->free_context(fsr4_context);
+		fsr4_context = nullptr;
+	}
+#endif
+}
+
 void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(RendererRD::FSR2Effect *p_effect) {
 	if (fsr2_context == nullptr) {
-		fsr2_context = p_effect->create_context(render_buffers->get_internal_size(), render_buffers->get_target_size());
+		upscaler_max_internal_size = _get_upscaler_max_internal_size();
+		upscaler_target_size = render_buffers->get_target_size();
+		upscaler_dynamic = render_buffers->get_scaling_3d_dynamic();
+		fsr2_context = p_effect->create_context(upscaler_max_internal_size, upscaler_target_size);
 	}
 }
 
 #ifdef FSR4_ENABLED
 bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr4(RendererRD::FSR4Effect *p_effect) {
 	if (fsr4_context == nullptr && p_effect->is_available() && render_buffers->get_view_count() == 1) {
+		// A kept FSR 2 context is of no use once FSR 4 takes over.
+		_free_fsr2_context();
+
 		fsr4_effect = p_effect;
-		fsr4_context = p_effect->create_context(render_buffers->get_internal_size(), render_buffers->get_target_size());
+		upscaler_max_internal_size = _get_upscaler_max_internal_size();
+		upscaler_target_size = render_buffers->get_target_size();
+		upscaler_dynamic = render_buffers->get_scaling_3d_dynamic();
+		fsr4_context = p_effect->create_context(upscaler_max_internal_size, upscaler_target_size, upscaler_dynamic);
 	}
 	return fsr4_context != nullptr;
 }
@@ -157,17 +195,24 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		cluster_builder = nullptr;
 	}
 
-	if (fsr2_context) {
-		memdelete(fsr2_context);
-		fsr2_context = nullptr;
+	// With dynamic scaling, the upscaler keeps its context and with it its history, as long as the context still fits.
+	// Creating a new one takes long enough to be seen as a stall.
+	const bool keep_context = _can_keep_upscaler_context();
+	const RSE::ViewportScaling3DMode scaling_3d_mode = render_buffers ? render_buffers->get_scaling_3d_mode() : RSE::VIEWPORT_SCALING_3D_MODE_OFF;
+#ifdef FSR4_ENABLED
+	const bool has_fsr4_context = fsr4_context != nullptr;
+#else
+	const bool has_fsr4_context = false;
+#endif
+
+	// FSR 2 is also what FSR 4 falls back to.
+	if (!keep_context || !(scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR4 && !has_fsr4_context))) {
+		_free_fsr2_context();
 	}
 
-#ifdef FSR4_ENABLED
-	if (fsr4_context) {
-		fsr4_effect->free_context(fsr4_context);
-		fsr4_context = nullptr;
+	if (!keep_context || scaling_3d_mode != RSE::VIEWPORT_SCALING_3D_MODE_FSR4 || render_buffers->get_view_count() != 1) {
+		_free_fsr4_context();
 	}
-#endif
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	if (mfx_temporal_context) {
@@ -179,6 +224,12 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 	if (!render_sdfgi_uniform_set.is_null() && RD::get_singleton()->uniform_set_is_valid(render_sdfgi_uniform_set)) {
 		RD::get_singleton()->free_rid(render_sdfgi_uniform_set);
 	}
+}
+
+RenderForwardClustered::RenderBufferDataForwardClustered::~RenderBufferDataForwardClustered() {
+	// These can outlive free_data().
+	_free_fsr2_context();
+	_free_fsr4_context();
 }
 
 void RenderForwardClustered::RenderBufferDataForwardClustered::configure(RenderSceneBuffersRD *p_render_buffers) {

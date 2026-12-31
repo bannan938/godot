@@ -4278,6 +4278,13 @@
 				Returns the render target for the viewport.
 			</description>
 		</method>
+		<method name="viewport_get_scaling_3d_dynamic_scale" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="viewport" type="RID" />
+			<description>
+				Returns the 3D scale that the viewport renders with. This is the scale set with [method viewport_set_scaling_3d_scale], unless the viewport chooses the scale itself. See [method viewport_set_scaling_3d_dynamic_target_gpu_time].
+			</description>
+		</method>
 		<method name="viewport_get_texture" qualifiers="const">
 			<return type="RID" />
 			<param index="0" name="viewport" type="RID" />
@@ -4492,6 +4499,30 @@
 			<param index="1" name="enabled" type="bool" />
 			<description>
 				If [code]true[/code], render the contents of the viewport directly to screen. This allows a low-level optimization where you can skip drawing a viewport to the root viewport. While this optimization can result in a significant increase in speed (especially on older devices), it comes at a cost of usability. When this is enabled, you cannot read from the viewport or from the screen_texture. You also lose the benefit of certain window settings, such as the various stretch modes. Another consequence to be aware of is that in 2D the rendering happens in window coordinates, so if you have a viewport that is double the size of the window, and you set this, then only the portion that fits within the window will be drawn, no automatic scaling is possible, even if your game scene is significantly larger than the window size.
+			</description>
+		</method>
+		<method name="viewport_set_scaling_3d_dynamic">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<description>
+				If [param enabled] is [code]true[/code], the viewport is prepared for its 3D scale being changed often with [method viewport_set_scaling_3d_scale]. The upscaler then keeps its state when the scale changes. Only [constant VIEWPORT_SCALING_3D_MODE_FSR2] and [constant VIEWPORT_SCALING_3D_MODE_FSR4] make use of this. Equivalent to [member Viewport.scaling_3d_dynamic].
+			</description>
+		</method>
+		<method name="viewport_set_scaling_3d_dynamic_min_scale">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="min_scale" type="float" />
+			<description>
+				Sets the lowest 3D scale that the viewport chooses by itself. Equivalent to [member Viewport.scaling_3d_dynamic_min_scale].
+			</description>
+		</method>
+		<method name="viewport_set_scaling_3d_dynamic_target_gpu_time">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="time" type="float" />
+			<description>
+				Sets the time in milliseconds that the GPU may take to render the viewport. If [param time] is above [code]0.0[/code] and dynamic scaling is enabled with [method viewport_set_scaling_3d_dynamic], the viewport chooses its 3D scale itself to stay below this time. Equivalent to [member Viewport.scaling_3d_dynamic_target_gpu_time].
 			</description>
 		</method>
 		<method name="viewport_set_scaling_3d_mode">

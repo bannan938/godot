@@ -134,6 +134,8 @@ Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports() 
 }
 
 void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
+	p_viewport->scaling_3d_dynamic_automatic = false;
+
 	if (p_viewport->render_buffers.is_valid()) {
 		if (p_viewport->size.width == 0 || p_viewport->size.height == 0) {
 			p_viewport->render_buffers.unref();
@@ -244,6 +246,15 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 				use_taa = false;
 			}
 
+			// Only FSR 2 and FSR 4 can keep their state when the scale changes.
+			const bool scaling_3d_dynamic = p_viewport->scaling_3d_dynamic && (scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR4);
+			if (scaling_3d_dynamic && p_viewport->scaling_3d_dynamic_target_gpu_time > 0.0f) {
+				// The scale that was set is the highest one that is chosen.
+				p_viewport->scaling_3d_dynamic_automatic = true;
+				p_viewport->scaling_3d_dynamic_control.set_range(p_viewport->scaling_3d_dynamic_min_scale, scaling_3d_scale);
+				scaling_3d_scale = p_viewport->scaling_3d_dynamic_control.get_scale();
+			}
+
 			int target_width;
 			int target_height;
 			int render_width;
@@ -310,6 +321,7 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			rb_config.set_target_size(Size2(target_width, target_height));
 			rb_config.set_view_count(p_viewport->view_count);
 			rb_config.set_scaling_3d_mode(scaling_3d_mode);
+			rb_config.set_scaling_3d_dynamic(scaling_3d_dynamic);
 			rb_config.set_msaa_3d(msaa_3d);
 			rb_config.set_screen_space_aa(p_viewport->screen_space_aa);
 			rb_config.set_fsr_sharpness(p_viewport->fsr_sharpness);
@@ -351,7 +363,7 @@ void RendererViewport::_draw_3d(Viewport *p_viewport) {
 }
 
 void RendererViewport::_draw_viewport(Viewport *p_viewport) {
-	if (p_viewport->measure_render_time) {
+	if (p_viewport->measure_render_time || p_viewport->scaling_3d_dynamic_automatic) {
 		String rt_id = "vp_begin_" + itos(p_viewport->self.get_id());
 		RSG::utilities->capture_timestamp(rt_id);
 		timestamp_vp_map[rt_id] = p_viewport->self;
@@ -782,7 +794,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 		RSG::texture_storage->render_target_do_msaa_resolve(p_viewport->render_target);
 	}
 
-	if (p_viewport->measure_render_time) {
+	if (p_viewport->measure_render_time || p_viewport->scaling_3d_dynamic_automatic) {
 		String rt_id = "vp_end_" + itos(p_viewport->self.get_id());
 		RSG::utilities->capture_timestamp(rt_id);
 		timestamp_vp_map[rt_id] = p_viewport->self;
@@ -1138,6 +1150,51 @@ void RendererViewport::viewport_set_scaling_3d_scale(RID p_viewport, float p_sca
 
 	viewport->scaling_3d_scale = CLAMP(p_scaling_3d_scale, 0.1, 2.0);
 	_configure_3d_render_buffers(viewport);
+}
+
+void RendererViewport::viewport_set_scaling_3d_dynamic(RID p_viewport, bool p_enabled) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	if (viewport->scaling_3d_dynamic == p_enabled) {
+		return;
+	}
+
+	viewport->scaling_3d_dynamic = p_enabled;
+	_configure_3d_render_buffers(viewport);
+}
+
+void RendererViewport::viewport_set_scaling_3d_dynamic_target_gpu_time(RID p_viewport, float p_time) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	const bool was_automatic = viewport->scaling_3d_dynamic_target_gpu_time > 0.0f;
+	viewport->scaling_3d_dynamic_target_gpu_time = MAX(p_time, 0.0f);
+	if (was_automatic != (viewport->scaling_3d_dynamic_target_gpu_time > 0.0f)) {
+		_configure_3d_render_buffers(viewport);
+	}
+}
+
+void RendererViewport::viewport_set_scaling_3d_dynamic_min_scale(RID p_viewport, float p_min_scale) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+
+	const float min_scale = CLAMP(p_min_scale, 0.1f, 1.0f);
+	if (viewport->scaling_3d_dynamic_min_scale == min_scale) {
+		return;
+	}
+
+	viewport->scaling_3d_dynamic_min_scale = min_scale;
+	if (viewport->scaling_3d_dynamic_automatic) {
+		_configure_3d_render_buffers(viewport);
+	}
+}
+
+float RendererViewport::viewport_get_scaling_3d_dynamic_scale(RID p_viewport) const {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL_V(viewport, 1.0f);
+
+	return viewport->scaling_3d_dynamic_automatic ? viewport->scaling_3d_dynamic_control.get_scale() : viewport->scaling_3d_scale;
 }
 
 void RendererViewport::viewport_set_size(RID p_viewport, int p_width, int p_height, int p_view_count) {
@@ -1769,6 +1826,14 @@ void RendererViewport::handle_timestamp(String p_timestamp, uint64_t p_cpu_time,
 	if (p_timestamp.begins_with("vp_end")) {
 		viewport->time_cpu_end = p_cpu_time;
 		viewport->time_gpu_end = p_gpu_time;
+
+		if (viewport->scaling_3d_dynamic_automatic && viewport->time_gpu_end > viewport->time_gpu_begin) {
+			// Only the time on the GPU counts. A lower scale does not help when the CPU is what takes long.
+			const float gpu_time = double(viewport->time_gpu_end - viewport->time_gpu_begin) / 1000000.0;
+			if (viewport->scaling_3d_dynamic_control.update(gpu_time, viewport->scaling_3d_dynamic_target_gpu_time)) {
+				_configure_3d_render_buffers(viewport);
+			}
+		}
 	}
 }
 

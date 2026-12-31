@@ -110,6 +110,15 @@ public:
 		RendererRD::FSR4Effect *fsr4_effect = nullptr;
 		RendererRD::FSR4Context *fsr4_context = nullptr;
 #endif
+		// What the FSR 2 or FSR 4 context was created for.
+		Size2i upscaler_max_internal_size;
+		Size2i upscaler_target_size;
+		bool upscaler_dynamic = false;
+
+		Size2i _get_upscaler_max_internal_size() const;
+		bool _can_keep_upscaler_context() const;
+		void _free_fsr2_context();
+		void _free_fsr4_context();
 #ifdef METAL_MFXTEMPORAL_ENABLED
 		RendererRD::MFXTemporalContext *mfx_temporal_context = nullptr;
 #endif
@@ -181,6 +190,8 @@ public:
 
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override;
 		virtual void free_data() override;
+
+		~RenderBufferDataForwardClustered();
 
 		static RD::DataFormat get_oit_accum_format();
 		static RD::DataFormat get_oit_revealage_format();

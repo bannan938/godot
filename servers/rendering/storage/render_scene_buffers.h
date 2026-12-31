@@ -53,6 +53,7 @@ private:
 	float texture_mipmap_bias = 0.0;
 	bool use_taa = false;
 	bool use_debanding = false;
+	bool scaling_3d_dynamic = false;
 
 protected:
 	static void _bind_methods();
@@ -96,6 +97,9 @@ public:
 
 	bool get_use_debanding() const { return use_debanding; }
 	void set_use_debanding(bool p_use_debanding) { use_debanding = p_use_debanding; }
+
+	bool get_scaling_3d_dynamic() const { return scaling_3d_dynamic; }
+	void set_scaling_3d_dynamic(bool p_scaling_3d_dynamic) { scaling_3d_dynamic = p_scaling_3d_dynamic; }
 
 	RenderSceneBuffersConfiguration() {}
 	virtual ~RenderSceneBuffersConfiguration() {}
