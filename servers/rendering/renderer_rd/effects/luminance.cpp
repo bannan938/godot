@@ -77,6 +77,9 @@ Luminance::~Luminance() {
 	} else {
 		luminance_reduce.shader.version_free(luminance_reduce.shader_version);
 	}
+	if (luminance_histogram.shader_version.is_valid()) {
+		luminance_histogram.shader.version_free(luminance_histogram.shader_version);
+	}
 }
 
 void Luminance::LuminanceBuffers::set_prefer_raster_effects(bool p_prefer_raster_effects) {
@@ -126,6 +129,11 @@ void Luminance::LuminanceBuffers::free_data() {
 	}
 	reduce.clear();
 
+	if (histogram.is_valid()) {
+		RD::get_singleton()->free_rid(histogram);
+		histogram = RID();
+	}
+
 	if (current.is_valid()) {
 		RD::get_singleton()->free_rid(current);
 		current = RID();
@@ -156,7 +164,13 @@ RID Luminance::get_current_luminance_buffer(Ref<RenderSceneBuffersRD> p_render_b
 	return RID();
 }
 
-void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_size, Ref<LuminanceBuffers> p_luminance_buffers, float p_min_luminance, float p_max_luminance, float p_adjust, bool p_set) {
+void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_size, Ref<LuminanceBuffers> p_luminance_buffers, float p_min_luminance, float p_max_luminance, float p_adjust, bool p_set, bool p_use_histogram, float p_histogram_low_fraction, float p_histogram_high_fraction) {
+	// The histogram needs compute shaders.
+	if (p_use_histogram && !prefer_raster_effects) {
+		_luminance_histogram(p_source_texture, p_source_size, p_luminance_buffers, p_min_luminance, p_max_luminance, p_adjust, p_set, p_histogram_low_fraction, p_histogram_high_fraction);
+		return;
+	}
+
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
@@ -254,4 +268,98 @@ void Luminance::luminance_reduction(RID p_source_texture, const Size2i p_source_
 	}
 
 	SWAP(p_luminance_buffers->current, p_luminance_buffers->reduce.write[p_luminance_buffers->reduce.size() - 1]);
+}
+
+// Based on "Use a luminance histogram for calculating auto exposure" by BlueCube3310 and Clay John.
+void Luminance::_luminance_histogram(RID p_source_texture, const Size2i p_source_size, Ref<LuminanceBuffers> p_luminance_buffers, float p_min_luminance, float p_max_luminance, float p_adjust, bool p_set, float p_low_fraction, float p_high_fraction) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	ERR_FAIL_NULL(material_storage);
+	Ref<LuminanceBuffers> buffers = p_luminance_buffers;
+	ERR_FAIL_COND(buffers->reduce.is_empty());
+
+	const uint32_t histogram_size = 256 * sizeof(uint32_t);
+
+	if (luminance_histogram.shader_version.is_null()) {
+		Vector<String> modes;
+		modes.push_back("\n#define HISTOGRAM_PASS\n"); // LUMINANCE_HISTOGRAM_BUILD
+		modes.push_back("\n"); // LUMINANCE_HISTOGRAM_AVERAGE
+
+		luminance_histogram.shader.initialize(modes);
+		luminance_histogram.shader_version = luminance_histogram.shader.version_create();
+
+		for (int i = 0; i < LUMINANCE_HISTOGRAM_MAX; i++) {
+			luminance_histogram.pipelines[i] = RD::get_singleton()->compute_pipeline_create(luminance_histogram.shader.version_get_shader(luminance_histogram.shader_version, i));
+		}
+	}
+
+	if (buffers->histogram.is_null()) {
+		buffers->histogram = RD::get_singleton()->storage_buffer_create(histogram_size);
+		RD::get_singleton()->buffer_clear(buffers->histogram, 0, histogram_size);
+	}
+
+	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+
+	// The lower limit is 2^-16, to avoid the logarithm of zero.
+	const float epsilon = 0.0000152587890625f;
+	const float min_luminance = MAX(p_min_luminance, epsilon);
+	const float max_luminance = MAX(p_max_luminance, min_luminance);
+
+	LuminanceHistogramPushConstant push_constant;
+	memset(&push_constant, 0, sizeof(LuminanceHistogramPushConstant));
+
+	push_constant.source_size[0] = p_source_size.x;
+	push_constant.source_size[1] = p_source_size.y;
+	push_constant.min_log_luminance = Math::log2(min_luminance);
+	push_constant.log_luminance_range = MAX(Math::log2(max_luminance) - push_constant.min_log_luminance, 0.0001f);
+	// The first frame takes the measured value as it is.
+	push_constant.exposure_adjust = p_set ? 1.0f : CLAMP(p_adjust, 0.0f, 1.0f);
+	push_constant.low_fraction = CLAMP(p_low_fraction, 0.0f, 1.0f);
+	push_constant.high_fraction = CLAMP(p_high_fraction, push_constant.low_fraction, 1.0f);
+
+	// The result goes to the same one pixel texture as the average does, so both can be switched at any time.
+	RID dest = buffers->reduce[buffers->reduce.size() - 1];
+
+	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+
+	// Count the pixels of the picture by luminance.
+	{
+		RID shader = luminance_histogram.shader.version_get_shader(luminance_histogram.shader_version, LUMINANCE_HISTOGRAM_BUILD);
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, luminance_histogram.pipelines[LUMINANCE_HISTOGRAM_BUILD]);
+
+		RD::Uniform u_source_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, p_source_texture }));
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_source_texture), 0);
+
+		RD::Uniform u_histogram(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, buffers->histogram);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_histogram), 1);
+
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(LuminanceHistogramPushConstant));
+		RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_source_size.x, p_source_size.y, 1);
+	}
+
+	// Wait for the histogram to be complete.
+	RD::get_singleton()->compute_list_add_barrier(compute_list);
+
+	// Average the part of the histogram that counts and move the luminance towards it.
+	{
+		RID shader = luminance_histogram.shader.version_get_shader(luminance_histogram.shader_version, LUMINANCE_HISTOGRAM_AVERAGE);
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, luminance_histogram.pipelines[LUMINANCE_HISTOGRAM_AVERAGE]);
+
+		RD::Uniform u_prev_luminance(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, buffers->current }));
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_prev_luminance), 0);
+
+		RD::Uniform u_histogram(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, buffers->histogram);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_histogram), 1);
+
+		RD::Uniform u_dest_luminance(RD::UNIFORM_TYPE_IMAGE, 0, dest);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 2, u_dest_luminance), 2);
+
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(LuminanceHistogramPushConstant));
+		RD::get_singleton()->compute_list_dispatch(compute_list, 1, 1, 1);
+	}
+
+	RD::get_singleton()->compute_list_end();
+
+	SWAP(buffers->current, buffers->reduce.write[buffers->reduce.size() - 1]);
 }

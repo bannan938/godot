@@ -265,3 +265,67 @@ uint64_t RendererCameraAttributes::camera_attributes_get_auto_exposure_version(R
 	ERR_FAIL_NULL_V(cam_attributes, 0);
 	return cam_attributes->auto_exposure_version;
 }
+
+void RendererCameraAttributes::camera_attributes_set_auto_exposure_histogram(RID p_camera_attributes, bool p_enable, float p_low_fraction, float p_high_fraction) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL(cam_attributes);
+	cam_attributes->auto_exposure_use_histogram = p_enable;
+	cam_attributes->auto_exposure_histogram_low_fraction = CLAMP(p_low_fraction, 0.0f, 1.0f);
+	cam_attributes->auto_exposure_histogram_high_fraction = CLAMP(p_high_fraction, cam_attributes->auto_exposure_histogram_low_fraction, 1.0f);
+}
+
+bool RendererCameraAttributes::camera_attributes_uses_auto_exposure_histogram(RID p_camera_attributes) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL_V(cam_attributes, false);
+	return cam_attributes->auto_exposure_use_histogram;
+}
+
+float RendererCameraAttributes::camera_attributes_get_auto_exposure_histogram_low_fraction(RID p_camera_attributes) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL_V(cam_attributes, 0.0);
+	return cam_attributes->auto_exposure_histogram_low_fraction;
+}
+
+float RendererCameraAttributes::camera_attributes_get_auto_exposure_histogram_high_fraction(RID p_camera_attributes) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL_V(cam_attributes, 1.0);
+	return cam_attributes->auto_exposure_histogram_high_fraction;
+}
+
+void RendererCameraAttributes::camera_attributes_set_lens_effects(RID p_camera_attributes, float p_vignette_intensity, float p_vignette_smoothness, float p_chromatic_aberration, float p_film_grain) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL(cam_attributes);
+#ifdef DEBUG_ENABLED
+	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" && (p_vignette_intensity > 0.0 || p_chromatic_aberration > 0.0 || p_film_grain > 0.0)) {
+		WARN_PRINT_ONCE_ED("Lens effects are only available when using the Forward+ or Mobile renderers.");
+	}
+#endif
+	cam_attributes->lens_vignette_intensity = p_vignette_intensity;
+	cam_attributes->lens_vignette_smoothness = p_vignette_smoothness;
+	cam_attributes->lens_chromatic_aberration = p_chromatic_aberration;
+	cam_attributes->lens_film_grain = p_film_grain;
+}
+
+float RendererCameraAttributes::camera_attributes_get_lens_vignette_intensity(RID p_camera_attributes) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL_V(cam_attributes, 0.0);
+	return cam_attributes->lens_vignette_intensity;
+}
+
+float RendererCameraAttributes::camera_attributes_get_lens_vignette_smoothness(RID p_camera_attributes) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL_V(cam_attributes, 0.0);
+	return cam_attributes->lens_vignette_smoothness;
+}
+
+float RendererCameraAttributes::camera_attributes_get_lens_chromatic_aberration(RID p_camera_attributes) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL_V(cam_attributes, 0.0);
+	return cam_attributes->lens_chromatic_aberration;
+}
+
+float RendererCameraAttributes::camera_attributes_get_lens_film_grain(RID p_camera_attributes) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL_V(cam_attributes, 0.0);
+	return cam_attributes->lens_film_grain;
+}

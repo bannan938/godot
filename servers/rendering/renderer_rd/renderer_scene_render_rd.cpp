@@ -514,7 +514,9 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	bool use_sharpening = fsr && can_use_effects && rb->get_sharpen_intensity() > 0.0 && !spatial_upscaler && RSE::scaling_3d_mode_type(scale_mode) != RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL;
 	// If doing bilinear or nearest scaling + FXAA / SMAA, the framebuffer must be scaled in a framebuffer copy after AA is applied.
 	// Sharpening needs the finished image as input as well.
-	bool using_scaling_pass = spatial_upscaler || use_sharpening || ((use_fxaa || use_smaa) && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_NEAREST));
+	// Lens effects are applied to the finished image as well, after any upscaling and sharpening.
+	bool use_lens_effects = can_use_effects && RSG::camera_attributes->camera_attributes_uses_lens_effects(p_render_data->camera_attributes);
+	bool using_scaling_pass = spatial_upscaler || use_sharpening || use_lens_effects || ((use_fxaa || use_smaa) && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_NEAREST));
 
 	RID render_target = rb->get_render_target();
 	RID color_texture = use_upscaled_texture ? rb->get_upscaled_texture() : rb->get_internal_texture();
@@ -596,7 +598,10 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		double step = RSG::camera_attributes->camera_attributes_get_auto_exposure_adjust_speed(p_render_data->camera_attributes) * time_step;
 		float auto_exposure_min_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_min_sensitivity(p_render_data->camera_attributes);
 		float auto_exposure_max_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_max_sensitivity(p_render_data->camera_attributes);
-		luminance->luminance_reduction(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate);
+		bool auto_exposure_use_histogram = RSG::camera_attributes->camera_attributes_uses_auto_exposure_histogram(p_render_data->camera_attributes);
+		float auto_exposure_histogram_low = RSG::camera_attributes->camera_attributes_get_auto_exposure_histogram_low_fraction(p_render_data->camera_attributes);
+		float auto_exposure_histogram_high = RSG::camera_attributes->camera_attributes_get_auto_exposure_histogram_high_fraction(p_render_data->camera_attributes);
+		luminance->luminance_reduction(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate, auto_exposure_use_histogram, auto_exposure_histogram_low, auto_exposure_histogram_high);
 
 		// Swap final reduce with prev luminance.
 
@@ -907,18 +912,26 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	if (rb.is_valid() && using_scaling_pass) {
 		RD::get_singleton()->draw_command_begin_label(spatial_upscaler ? spatial_upscaler->get_label() : "3D Viewport Scaling");
 
+		// With lens effects, an upscaler or the sharpening writes to an intermediate buffer, which the lens effects read.
+		// Without either of them the lens effects read the tonemapped image, and scale it if needed.
+		bool lens_effects_need_buffer = use_lens_effects && (spatial_upscaler || use_sharpening);
+		if (lens_effects_need_buffer) {
+			rb->create_texture(SNAME("LensEffects"), SNAME("source"), rb->get_base_data_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, target_size, 0, 1, true, true);
+		}
+
 		if (spatial_upscaler) {
 			spatial_upscaler->ensure_context(rb);
 
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 				RID source_texture = rb->get_texture_slice(use_smaa ? SNAME("SMAA") : SNAME("Tonemapper"), SNAME("destination"), v, 0);
-				RID dest_texture = texture_storage->render_target_get_rd_texture_slice(render_target, v);
+				RID dest_texture = lens_effects_need_buffer ? rb->get_texture_slice(SNAME("LensEffects"), SNAME("source"), v, 0) : texture_storage->render_target_get_rd_texture_slice(render_target, v);
 
 				spatial_upscaler->process(rb, source_texture, dest_texture);
 			}
-		} else if (!use_sharpening || color_size != target_size) {
+		} else if (use_sharpening ? color_size != target_size : !use_lens_effects) {
 			// If no spatial upscaler is set, we are using bilinear or nearest filtering for scaling.
 			// This is only necessary if screen-space antialiasing is active, otherwise this happens automatically during tonemapping.
+			// Without sharpening, the lens effects below do this copy themselves.
 			RID source_texture = rb->get_texture(use_smaa ? SNAME("SMAA") : SNAME("Tonemapper"), SNAME("destination"));
 			RID dest_texture = use_sharpening ? rb->create_texture(SNAME("Sharpening"), SNAME("source"), rb->get_base_data_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, target_size, 0, 1, true, true) : texture_storage->render_target_get_rd_texture(render_target);
 
@@ -941,7 +954,32 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 					source_texture = rb->get_texture_slice(use_smaa ? SNAME("SMAA") : SNAME("Tonemapper"), SNAME("destination"), v, 0);
 				}
 
-				fsr->sharpen(source_texture, texture_storage->render_target_get_rd_texture_slice(render_target, v), target_size, rb->get_sharpen_intensity());
+				RID dest_texture = lens_effects_need_buffer ? rb->get_texture_slice(SNAME("LensEffects"), SNAME("source"), v, 0) : texture_storage->render_target_get_rd_texture_slice(render_target, v);
+				fsr->sharpen(source_texture, dest_texture, target_size, rb->get_sharpen_intensity());
+			}
+		}
+
+		if (use_lens_effects) {
+			RENDER_TIMESTAMP("Lens Effects");
+
+			RendererRD::LensEffects::Settings lens;
+			lens.vignette_intensity = RSG::camera_attributes->camera_attributes_get_lens_vignette_intensity(p_render_data->camera_attributes);
+			lens.vignette_smoothness = RSG::camera_attributes->camera_attributes_get_lens_vignette_smoothness(p_render_data->camera_attributes);
+			lens.chromatic_aberration = RSG::camera_attributes->camera_attributes_get_lens_chromatic_aberration(p_render_data->camera_attributes);
+			lens.film_grain = RSG::camera_attributes->camera_attributes_get_lens_film_grain(p_render_data->camera_attributes);
+			lens.time = time;
+			lens.linear_output = texture_storage->render_target_is_using_hdr(render_target);
+			lens.bilinear_filtering = scale_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST;
+
+			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
+				RID source_texture;
+				if (lens_effects_need_buffer) {
+					source_texture = rb->get_texture_slice(SNAME("LensEffects"), SNAME("source"), v, 0);
+				} else {
+					source_texture = rb->get_texture_slice(use_smaa ? SNAME("SMAA") : SNAME("Tonemapper"), SNAME("destination"), v, 0);
+				}
+
+				lens_effects->process(source_texture, texture_storage->render_target_get_rd_texture_slice(render_target, v), lens);
 			}
 		}
 
@@ -1942,6 +1980,7 @@ void RendererSceneRenderRD::init() {
 	}
 	copy_effects = memnew(RendererRD::CopyEffects(raster_effects));
 	debug_effects = memnew(RendererRD::DebugEffects);
+	lens_effects = memnew(RendererRD::LensEffects);
 	luminance = memnew(RendererRD::Luminance(!can_use_storage));
 	smaa = memnew(RendererRD::SMAA);
 	tone_mapper = memnew(RendererRD::ToneMapper(!can_use_storage));
@@ -1964,6 +2003,7 @@ RendererSceneRenderRD::~RendererSceneRenderRD() {
 	memdelete(bokeh_dof);
 	memdelete(copy_effects);
 	memdelete(debug_effects);
+	memdelete(lens_effects);
 	memdelete(luminance);
 	memdelete(smaa);
 	memdelete(tone_mapper);

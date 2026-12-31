@@ -16,6 +16,18 @@
 			If [code]true[/code], enables the tonemapping auto exposure mode of the scene renderer. If [code]true[/code], the renderer will automatically determine the exposure setting to adapt to the scene's illumination and the observed light.
 			[b]Note:[/b] Auto-exposure is only supported in the Forward+ rendering method, not Mobile or Compatibility.
 		</member>
+		<member name="auto_exposure_histogram_enabled" type="bool" setter="set_auto_exposure_histogram_enabled" getter="is_auto_exposure_histogram_enabled" default="false">
+			If [code]true[/code], auto exposure measures the scene with a histogram of the luminance of all pixels, instead of their average. Only the pixels between [member auto_exposure_histogram_low_percent] and [member auto_exposure_histogram_high_percent] count, so small very bright or very dark areas (such as the sun, a lamp or a doorway) no longer pull the exposure.
+			If [code]false[/code], the average is used, and the picture is the same as in earlier versions.
+			The histogram measures the luminance on a logarithmic scale, where bright pixels count less than in the average. With the same [member auto_exposure_scale], the picture therefore usually gets brighter, most of all in scenes with a bright sky above dark ground. Lower [member auto_exposure_scale] or raise [member auto_exposure_histogram_low_percent] to compensate.
+			[b]Note:[/b] The histogram is only supported in the Forward+ rendering method. In Mobile and Compatibility this property does nothing.
+		</member>
+		<member name="auto_exposure_histogram_high_percent" type="float" setter="set_auto_exposure_histogram_high_percent" getter="get_auto_exposure_histogram_high_percent" default="90.0">
+			The upper end of the pixels that count for auto exposure, as a percentage of all pixels sorted from dark to bright. Pixels brighter than this are ignored. A lower value makes bright areas matter less, which gives a brighter picture. Only used if [member auto_exposure_histogram_enabled] is [code]true[/code].
+		</member>
+		<member name="auto_exposure_histogram_low_percent" type="float" setter="set_auto_exposure_histogram_low_percent" getter="get_auto_exposure_histogram_low_percent" default="10.0">
+			The lower end of the pixels that count for auto exposure, as a percentage of all pixels sorted from dark to bright. Pixels darker than this are ignored. A higher value makes dark areas matter less, which gives a darker picture. Only used if [member auto_exposure_histogram_enabled] is [code]true[/code].
+		</member>
 		<member name="auto_exposure_scale" type="float" setter="set_auto_exposure_scale" getter="get_auto_exposure_scale" default="0.4">
 			The scale of the auto exposure effect. Affects the intensity of auto exposure.
 		</member>
@@ -29,6 +41,19 @@
 			Sensitivity of camera sensors, measured in ISO. A higher sensitivity results in a brighter image.
 			If [member auto_exposure_enabled] is [code]true[/code], this can be used as a method of exposure compensation, doubling the value will increase the exposure value (measured in EV100) by 1 stop.
 			[b]Note:[/b] Only available when [member ProjectSettings.rendering/lights_and_shadows/use_physical_light_units] is enabled.
+		</member>
+		<member name="lens_chromatic_aberration" type="float" setter="set_lens_chromatic_aberration" getter="get_lens_chromatic_aberration" default="0.0">
+			The amount of chromatic aberration: red and blue are shifted apart towards the corners of the picture, as a simple lens does. At [code]1.0[/code] the shift in the corners is 1.5% of the picture. [code]0.0[/code] turns the effect off.
+			[b]Note:[/b] Lens effects are only supported in the Forward+ and Mobile rendering methods, not Compatibility. They are applied to the finished picture, after tonemapping, antialiasing, upscaling and sharpening, and cost one extra pass over the picture if any of them is used.
+		</member>
+		<member name="lens_film_grain" type="float" setter="set_lens_film_grain" getter="get_lens_film_grain" default="0.0">
+			The strength of the film grain, a fine noise that changes every frame. It is weaker in the brightest and the darkest parts of the picture. [code]0.0[/code] turns the effect off.
+		</member>
+		<member name="lens_vignette_intensity" type="float" setter="set_lens_vignette_intensity" getter="get_lens_vignette_intensity" default="0.0">
+			How much the corners of the picture are darkened. At [code]1.0[/code] the corners are black. [code]0.0[/code] turns the effect off.
+		</member>
+		<member name="lens_vignette_smoothness" type="float" setter="set_lens_vignette_smoothness" getter="get_lens_vignette_smoothness" default="0.5">
+			How far the vignette reaches towards the center of the picture. With a low value only the corners are darkened and the transition is short. With [code]1.0[/code] the darkening starts at the center.
 		</member>
 	</members>
 </class>

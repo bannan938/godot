@@ -49,6 +49,14 @@ private:
 		float auto_exposure_adjust_speed = 1.0;
 		float auto_exposure_scale = 1.0;
 		uint64_t auto_exposure_version = 0;
+		bool auto_exposure_use_histogram = false;
+		float auto_exposure_histogram_low_fraction = 0.1;
+		float auto_exposure_histogram_high_fraction = 0.9;
+
+		float lens_vignette_intensity = 0.0;
+		float lens_vignette_smoothness = 0.5;
+		float lens_chromatic_aberration = 0.0;
+		float lens_film_grain = 0.0;
 
 		bool motion_blur_enabled = false;
 		float motion_blur_intensity = 1.0;
@@ -135,6 +143,22 @@ public:
 	float camera_attributes_get_auto_exposure_adjust_speed(RID p_camera_attributes);
 	float camera_attributes_get_auto_exposure_scale(RID p_camera_attributes);
 	uint64_t camera_attributes_get_auto_exposure_version(RID p_camera_attributes);
+	void camera_attributes_set_auto_exposure_histogram(RID p_camera_attributes, bool p_enable, float p_low_fraction, float p_high_fraction);
+	bool camera_attributes_uses_auto_exposure_histogram(RID p_camera_attributes);
+	float camera_attributes_get_auto_exposure_histogram_low_fraction(RID p_camera_attributes);
+	float camera_attributes_get_auto_exposure_histogram_high_fraction(RID p_camera_attributes);
+
+	void camera_attributes_set_lens_effects(RID p_camera_attributes, float p_vignette_intensity, float p_vignette_smoothness, float p_chromatic_aberration, float p_film_grain);
+	float camera_attributes_get_lens_vignette_intensity(RID p_camera_attributes);
+	float camera_attributes_get_lens_vignette_smoothness(RID p_camera_attributes);
+	float camera_attributes_get_lens_chromatic_aberration(RID p_camera_attributes);
+	float camera_attributes_get_lens_film_grain(RID p_camera_attributes);
+
+	_FORCE_INLINE_ bool camera_attributes_uses_lens_effects(RID p_camera_attributes) {
+		CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+
+		return cam_attributes && (cam_attributes->lens_vignette_intensity > 0.0 || cam_attributes->lens_chromatic_aberration > 0.0 || cam_attributes->lens_film_grain > 0.0);
+	}
 
 	_FORCE_INLINE_ bool camera_attributes_uses_auto_exposure(RID p_camera_attributes) {
 		CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);

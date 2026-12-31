@@ -94,6 +94,87 @@ float CameraAttributes::get_auto_exposure_scale() const {
 	return auto_exposure_scale;
 }
 
+void CameraAttributes::set_auto_exposure_histogram_enabled(bool p_enabled) {
+	auto_exposure_histogram_enabled = p_enabled;
+	_update_auto_exposure_histogram();
+	notify_property_list_changed();
+}
+
+bool CameraAttributes::is_auto_exposure_histogram_enabled() const {
+	return auto_exposure_histogram_enabled;
+}
+
+void CameraAttributes::set_auto_exposure_histogram_low_percent(float p_percent) {
+	auto_exposure_histogram_low_percent = p_percent;
+	_update_auto_exposure_histogram();
+}
+
+float CameraAttributes::get_auto_exposure_histogram_low_percent() const {
+	return auto_exposure_histogram_low_percent;
+}
+
+void CameraAttributes::set_auto_exposure_histogram_high_percent(float p_percent) {
+	auto_exposure_histogram_high_percent = p_percent;
+	_update_auto_exposure_histogram();
+}
+
+float CameraAttributes::get_auto_exposure_histogram_high_percent() const {
+	return auto_exposure_histogram_high_percent;
+}
+
+void CameraAttributes::_update_auto_exposure_histogram() {
+	RS::get_singleton()->camera_attributes_set_auto_exposure_histogram(
+			get_rid(),
+			auto_exposure_histogram_enabled,
+			auto_exposure_histogram_low_percent / 100.0,
+			auto_exposure_histogram_high_percent / 100.0);
+}
+
+void CameraAttributes::set_lens_vignette_intensity(float p_intensity) {
+	lens_vignette_intensity = p_intensity;
+	_update_lens_effects();
+}
+
+float CameraAttributes::get_lens_vignette_intensity() const {
+	return lens_vignette_intensity;
+}
+
+void CameraAttributes::set_lens_vignette_smoothness(float p_smoothness) {
+	lens_vignette_smoothness = p_smoothness;
+	_update_lens_effects();
+}
+
+float CameraAttributes::get_lens_vignette_smoothness() const {
+	return lens_vignette_smoothness;
+}
+
+void CameraAttributes::set_lens_chromatic_aberration(float p_amount) {
+	lens_chromatic_aberration = p_amount;
+	_update_lens_effects();
+}
+
+float CameraAttributes::get_lens_chromatic_aberration() const {
+	return lens_chromatic_aberration;
+}
+
+void CameraAttributes::set_lens_film_grain(float p_amount) {
+	lens_film_grain = p_amount;
+	_update_lens_effects();
+}
+
+float CameraAttributes::get_lens_film_grain() const {
+	return lens_film_grain;
+}
+
+void CameraAttributes::_update_lens_effects() {
+	RS::get_singleton()->camera_attributes_set_lens_effects(
+			get_rid(),
+			lens_vignette_intensity,
+			lens_vignette_smoothness,
+			lens_chromatic_aberration,
+			lens_film_grain);
+}
+
 RID CameraAttributes::get_rid() const {
 	return camera_attributes;
 }
@@ -111,6 +192,11 @@ void CameraAttributes::_validate_property(PropertyInfo &p_property) const {
 		p_property.usage = PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL;
 		return;
 	}
+
+	if ((p_property.name == "auto_exposure_histogram_low_percent" || p_property.name == "auto_exposure_histogram_high_percent") && !auto_exposure_histogram_enabled) {
+		p_property.usage = PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL;
+		return;
+	}
 }
 
 void CameraAttributes::_bind_methods() {
@@ -125,6 +211,21 @@ void CameraAttributes::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_auto_exposure_speed"), &CameraAttributes::get_auto_exposure_speed);
 	ClassDB::bind_method(D_METHOD("set_auto_exposure_scale", "exposure_grey"), &CameraAttributes::set_auto_exposure_scale);
 	ClassDB::bind_method(D_METHOD("get_auto_exposure_scale"), &CameraAttributes::get_auto_exposure_scale);
+	ClassDB::bind_method(D_METHOD("set_auto_exposure_histogram_enabled", "enabled"), &CameraAttributes::set_auto_exposure_histogram_enabled);
+	ClassDB::bind_method(D_METHOD("is_auto_exposure_histogram_enabled"), &CameraAttributes::is_auto_exposure_histogram_enabled);
+	ClassDB::bind_method(D_METHOD("set_auto_exposure_histogram_low_percent", "percent"), &CameraAttributes::set_auto_exposure_histogram_low_percent);
+	ClassDB::bind_method(D_METHOD("get_auto_exposure_histogram_low_percent"), &CameraAttributes::get_auto_exposure_histogram_low_percent);
+	ClassDB::bind_method(D_METHOD("set_auto_exposure_histogram_high_percent", "percent"), &CameraAttributes::set_auto_exposure_histogram_high_percent);
+	ClassDB::bind_method(D_METHOD("get_auto_exposure_histogram_high_percent"), &CameraAttributes::get_auto_exposure_histogram_high_percent);
+
+	ClassDB::bind_method(D_METHOD("set_lens_vignette_intensity", "intensity"), &CameraAttributes::set_lens_vignette_intensity);
+	ClassDB::bind_method(D_METHOD("get_lens_vignette_intensity"), &CameraAttributes::get_lens_vignette_intensity);
+	ClassDB::bind_method(D_METHOD("set_lens_vignette_smoothness", "smoothness"), &CameraAttributes::set_lens_vignette_smoothness);
+	ClassDB::bind_method(D_METHOD("get_lens_vignette_smoothness"), &CameraAttributes::get_lens_vignette_smoothness);
+	ClassDB::bind_method(D_METHOD("set_lens_chromatic_aberration", "amount"), &CameraAttributes::set_lens_chromatic_aberration);
+	ClassDB::bind_method(D_METHOD("get_lens_chromatic_aberration"), &CameraAttributes::get_lens_chromatic_aberration);
+	ClassDB::bind_method(D_METHOD("set_lens_film_grain", "amount"), &CameraAttributes::set_lens_film_grain);
+	ClassDB::bind_method(D_METHOD("get_lens_film_grain"), &CameraAttributes::get_lens_film_grain);
 
 	ADD_GROUP("Exposure", "exposure_");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "exposure_sensitivity", PROPERTY_HINT_RANGE, "0.1,32000.0,0.1,suffix:ISO"), "set_exposure_sensitivity", "get_exposure_sensitivity");
@@ -134,6 +235,15 @@ void CameraAttributes::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_exposure_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_auto_exposure_enabled", "is_auto_exposure_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_scale", PROPERTY_HINT_RANGE, "0.01,64,0.01"), "set_auto_exposure_scale", "get_auto_exposure_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_speed", PROPERTY_HINT_RANGE, "0.01,64,0.01"), "set_auto_exposure_speed", "get_auto_exposure_speed");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_exposure_histogram_enabled"), "set_auto_exposure_histogram_enabled", "is_auto_exposure_histogram_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_histogram_low_percent", PROPERTY_HINT_RANGE, "0,100,0.1,suffix:%"), "set_auto_exposure_histogram_low_percent", "get_auto_exposure_histogram_low_percent");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_histogram_high_percent", PROPERTY_HINT_RANGE, "0,100,0.1,suffix:%"), "set_auto_exposure_histogram_high_percent", "get_auto_exposure_histogram_high_percent");
+
+	ADD_GROUP("Lens Effects", "lens_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_vignette_intensity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_lens_vignette_intensity", "get_lens_vignette_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_vignette_smoothness", PROPERTY_HINT_RANGE, "0.01,1,0.01"), "set_lens_vignette_smoothness", "get_lens_vignette_smoothness");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_chromatic_aberration", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_lens_chromatic_aberration", "get_lens_chromatic_aberration");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_film_grain", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_lens_film_grain", "get_lens_film_grain");
 }
 
 CameraAttributes::CameraAttributes() {
