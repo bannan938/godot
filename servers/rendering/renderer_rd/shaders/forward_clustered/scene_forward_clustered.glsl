@@ -2464,8 +2464,13 @@ void fragment_shader(in SceneData scene_data) {
 	normal_bias -= light_dir * dot(light_dir, normal_bias); \
 	m_var.xyz += normal_bias;
 
-					//version with soft shadows, more expensive
-					if (sc_use_directional_soft_shadows() && directional_lights.data[i].softshadow_angle > 0) {
+					if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_RAYTRACED_SHADOWS) && directional_lights.data[i].raytraced_shadow_index != 0xFFFFFFFF) {
+						// The shadow was traced for this pixel before this pass, so the shadow cascades are not read.
+						vec4 raytraced_shadows = texelFetch(sampler2D(raytraced_shadow_buffer, SAMPLER_NEAREST_CLAMP), ivec2(gl_FragCoord.xy), 0);
+						uint raytraced_shadow_index = directional_lights.data[i].raytraced_shadow_index;
+						shadow = raytraced_shadow_index == 0 ? raytraced_shadows.r : (raytraced_shadow_index == 1 ? raytraced_shadows.g : (raytraced_shadow_index == 2 ? raytraced_shadows.b : raytraced_shadows.a));
+					} else if (sc_use_directional_soft_shadows() && directional_lights.data[i].softshadow_angle > 0) {
+						//version with soft shadows, more expensive
 						uint blend_count = 0;
 						const uint blend_max = directional_lights.data[i].blend_splits ? 2 : 1;
 

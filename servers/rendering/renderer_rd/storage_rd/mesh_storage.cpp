@@ -390,6 +390,10 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 		// Vertex and index buffers are the input for building acceleration structures.
 		as_storage_flag.set_flag(RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
 		requested_storage_flag.set_flag(RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
+		if (RD::get_singleton()->has_feature(RD::SUPPORTS_BUFFER_DEVICE_ADDRESS)) {
+			// Rays read the indices and UVs of surfaces with alpha scissor.
+			requested_storage_flag.set_flag(RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT);
+		}
 	}
 
 	if (new_surface.vertex_data.size()) {
@@ -1311,6 +1315,27 @@ RID MeshStorage::mesh_instance_surface_get_raytracing_blas(RID p_mesh_instance, 
 	}
 
 	return mis.blas[buffer];
+}
+
+bool MeshStorage::mesh_surface_get_raytracing_attributes(void *p_surface, RaytracingAttributes &r_attributes) const {
+	const Mesh::Surface *s = reinterpret_cast<const Mesh::Surface *>(p_surface);
+	if (!raytracing_enabled || !(s->format & RSE::ARRAY_FORMAT_TEX_UV) || s->attribute_buffer.is_null() || s->vertex_count == 0) {
+		return false;
+	}
+
+	// See _mesh_surface_generate_vertex_format() for the layout. Only the color is stored before the UVs.
+	const uint32_t uv_offset = s->format & RSE::ARRAY_FORMAT_COLOR ? sizeof(uint8_t) * 4 : 0;
+	r_attributes.uv_address = RD::get_singleton()->buffer_get_device_address(s->attribute_buffer) + uv_offset;
+	r_attributes.uv_stride = s->attribute_buffer_size / s->vertex_count;
+	r_attributes.uv_compressed = s->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
+	r_attributes.uv_scaled = s->uv_scale != Vector4();
+	r_attributes.uv_scale = Vector2(s->uv_scale.x, s->uv_scale.y);
+
+	if (s->index_count > 0) {
+		r_attributes.index_address = RD::get_singleton()->buffer_get_device_address(s->index_buffer);
+		r_attributes.index_16_bit = s->vertex_count <= 65536;
+	}
+	return true;
 }
 
 void MeshStorage::raytracing_update() {

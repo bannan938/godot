@@ -38,6 +38,7 @@
 #include "servers/rendering/renderer_rd/effects/fsr4.h"
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
 #include "servers/rendering/renderer_rd/effects/raytraced_ao.h"
+#include "servers/rendering/renderer_rd/effects/raytraced_shadows.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
@@ -145,6 +146,8 @@ public:
 			RID tlas;
 			uint32_t tlas_max_instances = 0;
 			RendererRD::RaytracedAO::History ao_history;
+			RendererRD::RaytracedShadows::History shadows_history;
+			bool shadows_ready = false; // The mask of raytraced shadows was made for the frame that is being drawn.
 		} raytracing;
 
 		enum DepthFrameBufferType {
@@ -353,6 +356,7 @@ private:
 		SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR = (1 << 2),
 		SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR = (1 << 3),
 		SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS = (1 << 4),
+		SCREEN_SPACE_EFFECTS_FLAGS_USE_RAYTRACED_SHADOWS = (1 << 5),
 	};
 
 	struct SceneState {
@@ -877,15 +881,19 @@ private:
 
 	/* Hardware raytracing */
 
+	RendererRD::RaytracingMaterials *raytracing_materials = nullptr;
 	RendererRD::RaytracedAO *raytraced_ao = nullptr;
 	bool raytraced_ao_enabled = false;
 	int raytraced_ao_rays = 2;
+	RendererRD::RaytracedShadows *raytraced_shadows = nullptr;
 	const PagedArray<RenderGeometryInstance *> *raytracing_instances = nullptr;
 	LocalVector<RD::AccelerationStructureInstance> raytracing_tlas_instances;
 
 	bool _raytraced_ao_is_used(const Ref<RenderSceneBuffersRD> &p_render_buffers, RID p_environment) const;
 	bool _raytracing_update_tlas(Ref<RenderBufferDataForwardClustered> p_rb_data, const Vector3 &p_camera_position);
 	void _process_raytraced_ao(Ref<RenderSceneBuffersRD> p_render_buffers, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_environment, RID p_normal_buffer, const RenderSceneDataRD *p_scene_data);
+	bool _raytraced_shadows_is_used(const Ref<RenderSceneBuffersRD> &p_render_buffers) const;
+	void _process_raytraced_shadows(Ref<RenderSceneBuffersRD> p_render_buffers, Ref<RenderBufferDataForwardClustered> p_rb_data, const RenderDataRD *p_render_data);
 
 	/* Cluster builder */
 
@@ -914,7 +922,7 @@ private:
 	void _process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform);
 	void _process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const RenderShadowData *p_render_shadows, float p_taa_frame_count);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
-	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices);
+	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_raytraced_shadows, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices);
 	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera);
 
 	/* Debug */
