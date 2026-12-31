@@ -958,10 +958,7 @@ layout(location = 14) in vec2 point_coord_interp;
 #define inv_projection_matrix scene_data.inv_projection_matrix
 #endif
 
-#if defined(ENABLE_SSS) && defined(ENABLE_TRANSMITTANCE)
-//both required for transmittance to be enabled
-#define LIGHT_TRANSMITTANCE_USED
-#endif
+// LIGHT_TRANSMITTANCE_USED is never defined, as transmittance is not supported here.
 
 #ifdef MATERIAL_UNIFORMS_USED
 /* clang-format off */
