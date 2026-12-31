@@ -2013,6 +2013,8 @@ void RasterizerSceneGLES3::_setup_lights(const RenderDataGLES3 *p_render_data, b
 		RID base = li->light;
 
 		li->gl_id = index;
+		// Without a shadow this frame, the light must not use the index of an earlier frame.
+		li->shadow_id = -1;
 
 		Transform3D light_transform = li->transform;
 		Vector3 pos = inverse_transform.xform(light_transform.origin);
