@@ -1121,6 +1121,9 @@ void main() {
 	float roughness_highp = 1.0;
 	float rim_highp = 0.0;
 	float rim_tint_highp = 0.0;
+	float sheen_highp = 0.0;
+	float sheen_roughness_highp = 0.5;
+	vec3 sheen_color_highp = vec3(1.0);
 	float clearcoat_highp = 0.0;
 	float clearcoat_roughness_highp = 0.0;
 	float anisotropy_highp = 0.0;
@@ -1255,6 +1258,9 @@ void main() {
 	half roughness = half(roughness_highp);
 	half rim = half(rim_highp);
 	half rim_tint = half(rim_tint_highp);
+	half sheen = half(sheen_highp);
+	half sheen_roughness = half(sheen_roughness_highp);
+	hvec3 sheen_color = hvec3(sheen_color_highp);
 	half clearcoat = half(clearcoat_highp);
 	half clearcoat_roughness = half(clearcoat_roughness_highp);
 	half anisotropy = half(anisotropy_highp);
@@ -1587,6 +1593,14 @@ void main() {
 
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 
+#ifdef LIGHT_SHEEN_USED
+	// Lower values only show as single pixels.
+	sheen_roughness = clamp(sheen_roughness, half(0.1), half(1.0));
+	sheen_color *= sheen;
+	half sheen_albedo = get_sheen_albedo(max(dot(normal, view), half(1e-4)), sheen_roughness);
+	half sheen_attenuation = max(half(1.0) - max(sheen_color.r, max(sheen_color.g, sheen_color.b)) * sheen_albedo, half(0.0));
+#endif // LIGHT_SHEEN_USED
+
 #ifndef AMBIENT_LIGHT_DISABLED
 #ifdef BENT_NORMAL_MAP_USED
 	hvec3 indirect_normal = bent_normal_vector;
@@ -1804,6 +1818,9 @@ void main() {
 #ifdef LIGHT_RIM_USED
 								rim, rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+								sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 								clearcoat, clearcoat_roughness, geo_normal,
 #endif
@@ -1907,6 +1924,10 @@ void main() {
 #endif
 	} //Reflection probes
 
+#ifdef LIGHT_SHEEN_USED
+	hvec3 sheen_ambient_light = ambient_light * ao * sheen_color * sheen_albedo;
+#endif // LIGHT_SHEEN_USED
+
 	// finalize ambient light here
 	ambient_light *= ao;
 #ifndef SPECULAR_OCCLUSION_DISABLED
@@ -1964,6 +1985,11 @@ void main() {
 		hvec2 env = hvec2(-1.04, 1.04) * a004 + r.zw;
 
 		indirect_specular_light *= env.x * f0 + env.y * clamp(half(50.0) * f0.g, metallic, half(1.0));
+
+#ifdef LIGHT_SHEEN_USED
+		ambient_light *= sheen_attenuation;
+		indirect_specular_light = indirect_specular_light * sheen_attenuation + sheen_ambient_light;
+#endif // LIGHT_SHEEN_USED
 
 #ifdef LIGHT_CLEARCOAT_USED
 		half geo_NdotV = max(dot(geo_normal, view), half(0.0001)); // We want to use geometric normal, not normal_map
@@ -2219,6 +2245,9 @@ void main() {
 #ifdef LIGHT_RIM_USED
 					rim, rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+					sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 					clearcoat, clearcoat_roughness, geo_normal,
 #endif // LIGHT_CLEARCOAT_USED
@@ -2255,6 +2284,9 @@ void main() {
 				rim,
 				rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+				sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 				clearcoat, clearcoat_roughness, geo_normal,
 #endif // LIGHT_CLEARCOAT_USED
@@ -2287,6 +2319,9 @@ void main() {
 				rim,
 				rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+				sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 				clearcoat, clearcoat_roughness, geo_normal,
 #endif // LIGHT_CLEARCOAT_USED
@@ -2318,6 +2353,9 @@ void main() {
 #ifdef LIGHT_RIM_USED
 				rim,
 				rim_tint,
+#endif
+#ifdef LIGHT_SHEEN_USED
+				sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
 				clearcoat, clearcoat_roughness, geo_normal,

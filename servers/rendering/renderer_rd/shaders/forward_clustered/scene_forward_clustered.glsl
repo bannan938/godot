@@ -1187,6 +1187,9 @@ void fragment_shader(in SceneData scene_data) {
 	float roughness_highp = 1.0;
 	float rim = 0.0;
 	float rim_tint = 0.0;
+	float sheen = 0.0;
+	float sheen_roughness = 0.5;
+	vec3 sheen_color = vec3(1.0);
 	float clearcoat = 0.0;
 	float clearcoat_roughness = 0.0;
 	float anisotropy = 0.0;
@@ -1676,6 +1679,14 @@ void fragment_shader(in SceneData scene_data) {
 
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 
+#ifdef LIGHT_SHEEN_USED
+	// Lower values only show as single pixels.
+	sheen_roughness = clamp(sheen_roughness, 0.1, 1.0);
+	sheen_color *= sheen;
+	float sheen_albedo = get_sheen_albedo(max(dot(normal, view), 1e-4), sheen_roughness);
+	float sheen_attenuation = max(1.0 - max(sheen_color.r, max(sheen_color.g, sheen_color.b)) * sheen_albedo, 0.0);
+#endif // LIGHT_SHEEN_USED
+
 #ifndef AMBIENT_LIGHT_DISABLED
 // Use bent normal for indirect lighting where possible
 #ifdef BENT_NORMAL_MAP_USED
@@ -1904,6 +1915,9 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 #ifdef LIGHT_RIM_USED
 								rim, rim_tint,
+#endif
+#ifdef LIGHT_SHEEN_USED
+								sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
 								clearcoat, clearcoat_roughness, geo_normal,
@@ -2190,6 +2204,10 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 	}
 
+#ifdef LIGHT_SHEEN_USED
+	vec3 sheen_ambient_light = ambient_light * ao * sheen_color * sheen_albedo;
+#endif // LIGHT_SHEEN_USED
+
 	//finalize ambient light here
 	{
 #ifdef MULTI_BOUNCE_OCCLUSION_ENABLED
@@ -2325,6 +2343,11 @@ void fragment_shader(in SceneData scene_data) {
 		// cheap luminance approximation
 		float f90 = clamp(50.0 * f0.g, metallic, 1.0);
 		indirect_specular_light *= energy_compensation * ((f90 - f0) * envBRDF.x + f0 * envBRDF.y);
+
+#ifdef LIGHT_SHEEN_USED
+		ambient_light *= sheen_attenuation;
+		indirect_specular_light = indirect_specular_light * sheen_attenuation + sheen_ambient_light;
+#endif // LIGHT_SHEEN_USED
 
 #ifdef LIGHT_CLEARCOAT_USED
 		float geo_NdotV = max(dot(geo_normal, view), 0.0001); // We want to use geometric normal, not normal_map
@@ -2770,6 +2793,9 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef LIGHT_RIM_USED
 					rim, rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+					sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 					clearcoat, clearcoat_roughness, geo_normal,
 #endif // LIGHT_CLEARCOAT_USED
@@ -2832,6 +2858,9 @@ void fragment_shader(in SceneData scene_data) {
 						rim,
 						rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+						sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 						clearcoat, clearcoat_roughness, geo_normal,
 #endif // LIGHT_CLEARCOAT_USED
@@ -2891,6 +2920,9 @@ void fragment_shader(in SceneData scene_data) {
 						rim,
 						rim_tint,
 #endif
+#ifdef LIGHT_SHEEN_USED
+						sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
+#endif
 #ifdef LIGHT_CLEARCOAT_USED
 						clearcoat, clearcoat_roughness, geo_normal,
 #endif // LIGHT_CLEARCOAT_USED
@@ -2949,6 +2981,9 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef LIGHT_RIM_USED
 						rim,
 						rim_tint,
+#endif
+#ifdef LIGHT_SHEEN_USED
+						sheen_color, sheen_roughness, sheen_albedo, sheen_attenuation,
 #endif
 #ifdef LIGHT_CLEARCOAT_USED
 						clearcoat, clearcoat_roughness, geo_normal,
