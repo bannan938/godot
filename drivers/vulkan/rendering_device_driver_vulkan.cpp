@@ -80,6 +80,14 @@ struct VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT {
 // Only enable function inlining for re-spirv when dealing with a shader that uses specialization constants.
 #define RESPV_ONLY_INLINE_SHADERS_WITH_SPEC_CONSTANTS 1
 
+// Leave function inlining to the driver on desktop. Soft shadows are much slower on NVIDIA GPUs if re-spirv does it,
+// and preparing a shader takes longer.
+#ifdef ANDROID_ENABLED
+#define RESPV_INLINE_FUNCTIONS 1
+#else
+#define RESPV_INLINE_FUNCTIONS 0
+#endif
+
 // Print additional information about every shader optimized with re-spirv.
 #define RESPV_VERBOSE 0
 
@@ -4600,7 +4608,7 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 		shader_info.original_stage_size.push_back(decoded_spirv.size());
 
 		if (use_respv && !use_respv_per_pipeline) {
-			const bool inline_data = RESPV_ONLY_INLINE_SHADERS_WITH_SPEC_CONSTANTS == 0;
+			const bool inline_data = RESPV_INLINE_FUNCTIONS == 1 && RESPV_ONLY_INLINE_SHADERS_WITH_SPEC_CONSTANTS == 0;
 			respv::Shader respv_shader(decoded_spirv.ptr(), decoded_spirv.size(), inline_data);
 			if (respv_shader.empty()) {
 #if RESPV_VERBOSE
@@ -6353,7 +6361,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 #endif
 			respv::Shader respv_shader;
 			if (shader_info->respv_container.is_valid() && _shader_decode_stage(shader_info->respv_container, i, respv_spirv).is_empty()) {
-				respv_shader.parse(respv_spirv.ptr(), respv_spirv.size(), true);
+				respv_shader.parse(respv_spirv.ptr(), respv_spirv.size(), RESPV_INLINE_FUNCTIONS == 1);
 			}
 
 			if (!respv_shader.empty()) {
