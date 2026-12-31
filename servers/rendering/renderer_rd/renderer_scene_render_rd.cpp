@@ -606,6 +606,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		RD::get_singleton()->draw_command_end_label();
 	}
 
+	int combined_glow_level = -1; // The level that contains all others if they were combined, otherwise -1.
 	if (can_use_effects && p_render_data->environment.is_valid() && environment_get_glow_enabled(p_render_data->environment)) {
 		RENDER_TIMESTAMP("Glow");
 
@@ -644,6 +645,15 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 					vp_size = rb->get_texture_slice_size(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, i);
 					dest = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, l, i);
 					copy_effects->gaussian_glow(source, dest, vp_size, environment_get_glow_strength(p_render_data->environment));
+				}
+
+				// Combine the levels from small to large, so that tonemapping only has to read one level at full resolution.
+				for (int i = max_glow_index - 1; i >= min_glow_level; i--) {
+					source = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, l, i + 1);
+					dest = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, l, i);
+					vp_size = rb->get_texture_slice_size(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, i);
+					copy_effects->glow_upsample(source, dest, vp_size, i == max_glow_index - 1 ? glow_levels[i + 1] : 1.0, glow_levels[i]);
+					combined_glow_level = min_glow_level;
 				}
 			}
 			RD::get_singleton()->draw_command_end_label();
@@ -722,7 +732,11 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			tonemap.glow_mode = environment_get_glow_blend_mode(p_render_data->environment);
 			tonemap.glow_intensity = tonemap.glow_mode == RSE::ENV_GLOW_BLEND_MODE_MIX ? environment_get_glow_mix(p_render_data->environment) : environment_get_glow_intensity(p_render_data->environment);
 			for (int i = 0; i < RSE::MAX_GLOW_LEVELS; i++) {
-				tonemap.glow_levels[i] = environment_get_glow_levels(p_render_data->environment)[i];
+				if (combined_glow_level >= 0) {
+					tonemap.glow_levels[i] = i == combined_glow_level ? 1.0 : 0.0;
+				} else {
+					tonemap.glow_levels[i] = environment_get_glow_levels(p_render_data->environment)[i];
+				}
 			}
 
 			Size2i msize = rb->get_texture_slice_size(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, 0);
