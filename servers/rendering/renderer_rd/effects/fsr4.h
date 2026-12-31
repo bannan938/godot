@@ -55,6 +55,7 @@ public:
 		RID color;
 		RID depth;
 		RID velocity;
+		RID reactive; // Only used when needs_reactive_mask() returns true.
 		RID output;
 		float z_near = 0.0f;
 		float z_far = 0.0f;
@@ -87,6 +88,7 @@ public:
 
 	bool is_available() const { return available; }
 	FSR4Context *create_context(Size2i p_internal_size, Size2i p_target_size);
+	bool needs_reactive_mask(const FSR4Context *p_context) const; // Only versions before FSR 4 use the mask.
 	void free_context(FSR4Context *p_context);
 	void upscale(const Parameters &p_params);
 

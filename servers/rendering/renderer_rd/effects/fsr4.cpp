@@ -64,6 +64,7 @@ struct FSR4Context {
 	ffxContext context = nullptr;
 	Size2i target_size;
 	bool reset = true;
+	bool needs_reactive_mask = false;
 
 	// The library requires these to stay valid as long as the context exists.
 	ffxCreateContextDescUpscale upscale_desc = {};
@@ -170,10 +171,15 @@ FSR4Context *FSR4Effect::create_context(Size2i p_internal_size, Size2i p_target_
 	ffxQueryGetProviderVersion version = {};
 	version.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
 	if (functions->query(&context->context, &version.header) == FFX_API_RETURN_OK && version.versionName != nullptr) {
+		context->needs_reactive_mask = String(version.versionName).begins_with("3.");
 		print_verbose(vformat("FSR: Upscaling with version %s, from %dx%d to %dx%d.", version.versionName, p_internal_size.width, p_internal_size.height, p_target_size.width, p_target_size.height));
 	}
 
 	return context;
+}
+
+bool FSR4Effect::needs_reactive_mask(const FSR4Context *p_context) const {
+	return p_context->needs_reactive_mask;
 }
 
 void FSR4Effect::free_context(FSR4Context *p_context) {
@@ -211,6 +217,9 @@ void FSR4Effect::upscale(const Parameters &p_params) {
 	desc.color = _get_resource(p_params.color, p_params.internal_size, FFX_API_RESOURCE_USAGE_READ_ONLY, FFX_API_RESOURCE_STATE_COMPUTE_READ);
 	desc.depth = _get_resource(p_params.depth, p_params.internal_size, FFX_API_RESOURCE_USAGE_READ_ONLY, FFX_API_RESOURCE_STATE_COMPUTE_READ);
 	desc.motionVectors = _get_resource(p_params.velocity, p_params.internal_size, FFX_API_RESOURCE_USAGE_READ_ONLY, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+	if (p_params.reactive.is_valid()) {
+		desc.reactive = _get_resource(p_params.reactive, p_params.internal_size, FFX_API_RESOURCE_USAGE_READ_ONLY, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+	}
 	desc.output = _get_resource(p_params.output, p_params.context->target_size, FFX_API_RESOURCE_USAGE_UAV, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
 	desc.jitterOffset.x = p_params.jitter.x;
 	desc.jitterOffset.y = p_params.jitter.y;
@@ -232,13 +241,14 @@ void FSR4Effect::upscale(const Parameters &p_params) {
 
 	p_params.context->reset = false;
 
-	const RD::CallbackResource resources[4] = {
+	const RD::CallbackResource resources[5] = {
 		{ p_params.color, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE },
 		{ p_params.depth, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE },
 		{ p_params.velocity, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE },
 		{ p_params.output, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE },
+		{ p_params.reactive, RD::CALLBACK_RESOURCE_TYPE_TEXTURE, RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE },
 	};
-	const Error err = RD::get_singleton()->driver_callback_add((RDD::DriverCallback)FSR4Effect::_callback, args, VectorView<RD::CallbackResource>(resources, 4));
+	const Error err = RD::get_singleton()->driver_callback_add((RDD::DriverCallback)FSR4Effect::_callback, args, VectorView<RD::CallbackResource>(resources, p_params.reactive.is_valid() ? 5 : 4));
 	if (err != OK) {
 		args_allocator.free(args);
 	}
