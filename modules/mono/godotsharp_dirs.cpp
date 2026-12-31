@@ -128,6 +128,21 @@ String _get_platform_name() {
 
 	return "";
 }
+
+#ifndef ANDROID_ENABLED
+static bool _is_extracted_data_up_to_date(const String &p_packed_path, const String &p_data_dir) {
+	String packed_manifest = p_packed_path.path_join(".dotnet-publish-manifest");
+	String extracted_manifest = p_data_dir.path_join(".dotnet-publish-manifest");
+	return FileAccess::exists(packed_manifest) && FileAccess::exists(extracted_manifest) && FileAccess::get_file_as_bytes(packed_manifest) == FileAccess::get_file_as_bytes(extracted_manifest);
+}
+
+static void _remove_dir_recursive(const String &p_dir) {
+	Ref<DirAccess> da = DirAccess::open(p_dir);
+	ERR_FAIL_COND(da.is_null());
+	ERR_FAIL_COND(da->erase_contents_recursive() != OK);
+	da->remove(p_dir);
+}
+#endif
 #endif
 
 class _GodotSharpDirs {
@@ -198,25 +213,31 @@ private:
 			}
 			if (!has_data) {
 				// 2. Check if the data was extracted before and is up-to-date.
-				String packed_manifest = packed_path.path_join(".dotnet-publish-manifest");
-				String extracted_manifest = data_dir_root.path_join(".dotnet-publish-manifest");
-				if (FileAccess::exists(packed_manifest) && FileAccess::exists(extracted_manifest)) {
-					if (FileAccess::get_file_as_bytes(packed_manifest) == FileAccess::get_file_as_bytes(extracted_manifest)) {
-						has_data = true;
-					}
-				}
+				has_data = _is_extracted_data_up_to_date(packed_path, data_dir_root);
 			}
 			if (!has_data) {
-				// 3. Extract the data to a temporary location to load from there, delete old data if it exists but is not up-to-date.
-				Ref<DirAccess> da;
-				if (DirAccess::exists(data_dir_root)) {
-					da = DirAccess::open(data_dir_root);
-					ERR_FAIL_COND(da.is_null());
-					ERR_FAIL_COND(da->erase_contents_recursive() != OK);
-				}
-				da = DirAccess::create_for_path(packed_path);
+				// 3. Extract the data to a temporary location to load from there.
+				// Other instances may be doing the same, so extract to our own directory and move it into place once it's complete.
+				String own_dir = data_dir_root + "_" + itos(OS::get_singleton()->get_process_id());
+				Ref<DirAccess> da = DirAccess::create_for_path(packed_path);
 				ERR_FAIL_COND(da.is_null());
-				ERR_FAIL_COND(da->copy_dir(packed_path, data_dir_root) != OK);
+				ERR_FAIL_COND(da->copy_dir(packed_path, own_dir) != OK);
+
+				da = DirAccess::create_for_path(own_dir);
+				ERR_FAIL_COND(da.is_null());
+				String old_dir = own_dir + "_old";
+				if (DirAccess::exists(data_dir_root) && !_is_extracted_data_up_to_date(packed_path, data_dir_root) && da->rename(data_dir_root, old_dir) == OK) {
+					_remove_dir_recursive(old_dir);
+				}
+				if (da->rename(own_dir, data_dir_root) != OK) {
+					if (_is_extracted_data_up_to_date(packed_path, data_dir_root)) {
+						// Another instance was faster.
+						_remove_dir_recursive(own_dir);
+					} else {
+						// The old data can't be replaced, it may be in use.
+						data_dir_root = own_dir;
+					}
+				}
 			}
 			api_assemblies_dir = data_dir_root;
 		} else {
