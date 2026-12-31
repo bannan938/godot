@@ -702,6 +702,15 @@ public:
 		return s->blas;
 	}
 
+	// The positions of a surface with compressed attributes are stored relative to its AABB, and so is its acceleration structure.
+	// Returns the transform of an instance of it in a TLAS.
+	static Transform3D raytracing_get_compressed_surface_transform(const Transform3D &p_instance_transform, const AABB &p_surface_aabb) {
+		Transform3D transform = p_instance_transform;
+		transform.translate_local(p_surface_aabb.position);
+		transform.basis.scale_local(p_surface_aabb.size);
+		return transform;
+	}
+
 	// Whether a surface of a mesh instance is deformed by a skeleton or blend shapes.
 	_FORCE_INLINE_ bool mesh_instance_surface_is_deformed(RID p_mesh_instance, uint32_t p_surface_index) const {
 		const MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
