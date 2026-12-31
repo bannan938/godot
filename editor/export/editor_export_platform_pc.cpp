@@ -37,6 +37,7 @@
 #include "core/os/os.h"
 #include "core/os/shared_object.h"
 #include "scene/resources/image_texture.h" // IWYU pragma: keep. Misdetection of `logo`.
+#include "servers/rendering/rendering_server_enums.h"
 
 void EditorExportPlatformPC::get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const {
 	if (p_preset->get("texture_format/s3tc_bptc")) {
@@ -70,6 +71,8 @@ void EditorExportPlatformPC::get_export_options(List<ExportOption> *r_options) c
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "texture_format/etc2_astc"), false));
 
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_baker/enabled"), false));
+
+	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "application/export_fsr4", PROPERTY_HINT_ENUM, "Auto,Yes,No"), 0));
 }
 
 String EditorExportPlatformPC::get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const {
@@ -357,7 +360,43 @@ Error EditorExportPlatformPC::prepare_template(const Ref<EditorExportPreset> &p_
 		return err;
 	}
 
+	_copy_fsr4_files(p_preset, template_path.get_base_dir().path_join("fsr4"), p_path.get_base_dir());
+
 	return err;
+}
+
+void EditorExportPlatformPC::_copy_fsr4_files(const Ref<EditorExportPreset> &p_preset, const String &p_source_dir, const String &p_target_dir) {
+	if (String(p_preset->get("binary_format/architecture")) != "x86_64") {
+		return; // AMD only provides the files for this architecture.
+	}
+
+	const int export_fsr4 = p_preset->get("application/export_fsr4");
+	const bool uses_fsr4 = int(get_project_setting(p_preset, "rendering/scaling_3d/mode")) == RSE::VIEWPORT_SCALING_3D_MODE_FSR4;
+	if (export_fsr4 == 2 || (export_fsr4 == 0 && !uses_fsr4)) {
+		return;
+	}
+
+	Vector<String> files = { "amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll" };
+	if (get_os_name() == "Windows") {
+		files.push_back("amd_fidelityfx_loader_dx12.dll");
+		files.push_back("amd_fidelityfx_upscaler_dx12.dll");
+	} else {
+		files.push_back("libffx_vk_linux.so");
+	}
+
+	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+	Error err = OK;
+	for (int i = 0; i < files.size() && err == OK; i++) {
+		err = da->copy(p_source_dir.path_join(files[i]), p_target_dir.path_join(files[i]));
+	}
+	if (err == OK) {
+		// The licenses must be passed on together with the files.
+		err = da->copy_dir(p_source_dir.path_join("licenses"), p_target_dir.path_join("fsr4_licenses"));
+	}
+	if (err != OK) {
+		// Not an error, because the exported project uses FSR 2 instead.
+		add_message(EXPORT_MESSAGE_WARNING, TTR("FSR 4"), vformat(TTR("Could not copy the FSR 4 files from \"%s\". The exported project will use FSR 2 instead."), p_source_dir));
+	}
 }
 
 Error EditorExportPlatformPC::export_project_data(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags) {
