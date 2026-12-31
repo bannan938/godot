@@ -1012,6 +1012,7 @@ public:
 
 	RendererSceneRender::RenderShadowData render_shadow_data[MAX_UPDATE_SHADOWS];
 	uint32_t max_shadows_used = 0;
+	bool stagger_far_splits = false;
 
 	RendererSceneRender::RenderSDFGIData render_sdfgi_data[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
 	RendererSceneRender::RenderSDFGIUpdateData sdfgi_update_data;
@@ -1084,7 +1085,7 @@ public:
 	_FORCE_INLINE_ void _update_instance_lightmap_captures(Instance *p_instance) const;
 	void _unpair_instance(Instance *p_instance);
 
-	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, real_t p_ground_level, real_t p_fog_length);
+	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, real_t p_ground_level, real_t p_fog_length, bool p_stagger_splits, bool p_can_keep_splits);
 
 	_FORCE_INLINE_ bool _light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers = 0xFFFFFF);
 
@@ -1107,12 +1108,21 @@ public:
 				real_t range_begin;
 				Vector2 uv_scale;
 
+				bool redraw = true;
+				Vector<Plane> receiver_planes; // Volume in which this cascade has all shadows. Only set if it may be kept for a frame.
+
 			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; //max 4 cascades
 			uint32_t cascade_count;
+			real_t texture_size;
 
 		} shadows[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS];
 
 		uint32_t shadow_count;
+
+		// The last view that drew directional shadows. All views share one atlas.
+		RID shadow_viewport;
+		uint64_t shadow_frame = 0;
+		uint32_t shadow_atlas_count = 0;
 
 		struct SDFGI {
 			//have arrays here because SDFGI functions expects this, plus regions can have areas
@@ -1129,6 +1139,8 @@ public:
 
 		Frustum frustum;
 	} cull;
+
+	static bool _directional_shadow_cascade_covers(const Cull::Shadow::Cascade &p_cascade, const Basis &p_light_basis, real_t p_texture_size, const Vector3 *p_endpoints);
 
 	struct VisibilityCullData {
 		uint64_t viewport_mask;

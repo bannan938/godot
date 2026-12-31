@@ -3215,6 +3215,10 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile" type="int" setter="" getter="" default="0">
 			Lower-end override for [member rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality] on mobile devices, due to performance concerns or driver support.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/stagger_far_splits" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the two farthest shadow splits of [DirectionalLight3D]s that use 4 splits take turns, so that each is redrawn every second frame. With 2 splits, only the second one is redrawn every second frame. This reduces the CPU and GPU cost of shadows, but the distant shadows of moving objects lag behind by up to one frame. A split is still redrawn immediately if the camera moved or turned too far for its current contents.
+			[b]Note:[/b] This has no effect in the editor, if [member application/run/low_processor_mode] is enabled, or while more than one viewport draws directional shadows in the same frame.
+		</member>
 		<member name="rendering/lights_and_shadows/multi_bounce_occlusion/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], approximates local multi-bounce global illumination in ambient occlusion by integrating albedo information.
 			[b]Note:[/b] Multi-bounce occlusion is only supported in the Forward+ rendering method.

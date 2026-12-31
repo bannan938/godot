@@ -1715,7 +1715,7 @@ void LightStorage::shadow_atlas_update(RID p_atlas) {
 /* DIRECTIONAL SHADOW */
 
 // Create if necessary and clear.
-void LightStorage::update_directional_shadow_atlas() {
+void LightStorage::update_directional_shadow_atlas(bool p_clear) {
 	if (directional_shadow.depth == 0 && directional_shadow.size > 0) {
 		glGenFramebuffers(1, &directional_shadow.fbo);
 		glBindFramebuffer(GL_FRAMEBUFFER, directional_shadow.fbo);
@@ -1742,8 +1742,10 @@ void LightStorage::update_directional_shadow_atlas() {
 	glUseProgram(0);
 	glDepthMask(GL_TRUE);
 	glBindFramebuffer(GL_FRAMEBUFFER, directional_shadow.fbo);
-	RasterizerUtilGLES3::clear_depth(0.0);
-	glClear(GL_DEPTH_BUFFER_BIT);
+	if (p_clear) {
+		RasterizerUtilGLES3::clear_depth(0.0);
+		glClear(GL_DEPTH_BUFFER_BIT);
+	}
 
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);

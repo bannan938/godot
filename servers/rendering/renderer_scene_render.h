@@ -283,6 +283,7 @@ public:
 	struct RenderShadowData {
 		RID light;
 		int pass = 0;
+		bool clear_region = false; // Only for directional lights: clear only the region of this split, as other splits keep their contents.
 		PagedArray<RenderGeometryInstance *> instances;
 	};
 

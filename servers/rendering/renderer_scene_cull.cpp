@@ -35,6 +35,7 @@
 #include "core/math/geometry_3d.h"
 #include "core/object/callable_mp.h"
 #include "core/object/worker_thread_pool.h"
+#include "core/os/os.h"
 #include "servers/rendering/rendering_light_culler.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_default.h"
@@ -44,10 +45,6 @@
 #endif
 
 //#define DEBUG_CULL_TIME
-#ifdef DEBUG_CULL_TIME
-#include "core/os/os.h"
-#endif
-
 /* HALTON SEQUENCE */
 
 #ifndef _3D_DISABLED
@@ -2193,7 +2190,31 @@ void RendererSceneCull::_update_instance_lightmap_captures(Instance *p_instance)
 	geom->geometry_instance->set_lightmap_capture(p_instance->lightmap_sh.ptr());
 }
 
-void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, real_t p_ground_level, real_t p_fog_length) {
+bool RendererSceneCull::_directional_shadow_cascade_covers(const Cull::Shadow::Cascade &p_cascade, const Basis &p_light_basis, real_t p_texture_size, const Vector3 *p_endpoints) {
+	if (p_cascade.receiver_planes.is_empty() || !p_cascade.transform.basis.is_equal_approx(p_light_basis)) {
+		return false;
+	}
+
+	const real_t half_size = p_cascade.shadow_texel_size * p_texture_size * 0.5;
+	for (int i = 0; i < 8; i++) {
+		// All casters must have been included.
+		for (const Plane &plane : p_cascade.receiver_planes) {
+			if (plane.is_point_over(p_endpoints[i])) {
+				return false;
+			}
+		}
+
+		// The receivers must be inside of the shadow map.
+		Vector3 point = p_cascade.transform.xform_inv(p_endpoints[i]);
+		if (Math::abs(point.x) > half_size || Math::abs(point.y) > half_size || point.z > 0.0 || point.z < -p_cascade.zfar) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, real_t p_ground_level, real_t p_fog_length, bool p_stagger_splits, bool p_can_keep_splits) {
 	// For later tight culling, the light culler needs to know the details of the directional light.
 	light_culler->prepare_directional_light_begin(p_instance, p_shadow_index);
 
@@ -2240,8 +2261,12 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 	bool overlap = RSG::light_storage->light_directional_get_blend_splits(p_instance->base);
 
+	Cull::Shadow &shadow = cull.shadows[p_shadow_index];
+	bool can_keep_splits = p_can_keep_splits && shadow.light_instance == light->instance && shadow.cascade_count == (uint32_t)splits && shadow.texture_size == texture_size;
+
 	cull.shadow_count = p_shadow_index + 1;
 	cull.shadows[p_shadow_index].cascade_count = splits;
+	cull.shadows[p_shadow_index].texture_size = texture_size;
 	cull.shadows[p_shadow_index].light_instance = light->instance;
 	cull.shadows[p_shadow_index].caster_mask = RSG::light_storage->light_get_shadow_caster_mask(p_instance->base);
 
@@ -2269,9 +2294,46 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		bool res = camera_matrix.get_endpoints(p_cam_transform, endpoints);
 		ERR_CONTINUE(!res);
 
+		Cull::Shadow::Cascade &cascade = shadow.cascades[i];
+		cascade.redraw = true;
+
+		// Usually the same as the endpoints, but larger if the cascade may be kept for the next frame.
+		Vector3 receiver_endpoints[8];
+		for (int j = 0; j < 8; j++) {
+			receiver_endpoints[j] = endpoints[j];
+		}
+
+		// The two farthest cascades (only the last one with two splits) take turns, each is redrawn every second frame.
+		bool staggered = p_stagger_splits && i > 0 && i >= splits - 2;
+		if (staggered) {
+			bool is_turn = (RSG::rasterizer->get_frame_number() + i) % 2 == 0;
+			if (can_keep_splits && !is_turn && _directional_shadow_cascade_covers(cascade, light_transform.basis, texture_size, endpoints)) {
+				cascade.redraw = false;
+				cascade.split = distances[i + 1];
+				cascade.range_begin = light_transform.basis.get_column(Vector3::AXIS_Z).dot(cascade.transform.origin - p_cam_transform.origin);
+				continue;
+			}
+
+			// Include casters for a slightly larger view, so that the cascade is still complete after the camera moved.
+			real_t near_distance = distances[!overlap ? i : i - 1];
+			real_t far_distance = distances[i + 1];
+			real_t margin = far_distance * 0.07;
+			if (p_cam_orthogonal) {
+				Vector2 vp_he = p_cam_projection.get_viewport_half_extents();
+				camera_matrix.set_orthogonal(vp_he.y * 2.0 * 1.1, aspect, near_distance - margin, far_distance + margin, false);
+			} else {
+				real_t fov = Math::rad_to_deg(2.0 * Math::atan(1.1 * Math::tan(Math::deg_to_rad(p_cam_projection.get_fov()) * 0.5)));
+				camera_matrix.set_perspective(fov, aspect, MAX(near_distance - margin, near_distance * 0.5), far_distance + margin, true);
+			}
+			receiver_frustum_planes = camera_matrix.get_projection_planes(p_cam_transform);
+			res = camera_matrix.get_endpoints(p_cam_transform, receiver_endpoints);
+			ERR_CONTINUE(!res);
+			cascade.receiver_planes = receiver_frustum_planes;
+		}
+
 		// If cascade is within volumetric fog distance, it's possible to observe shadows outside of the receiver bounds so ground clipping is disabled
 		real_t receiver_floor = distances[(i == 0 || !overlap) ? i : i - 1] < p_fog_length ? -Math::INF : p_ground_level;
-		light_culler->prepare_directional_light_cascade(p_shadow_index, i, receiver_frustum_planes, endpoints, receiver_floor);
+		light_culler->prepare_directional_light_cascade(p_shadow_index, i, receiver_frustum_planes, receiver_endpoints, receiver_floor);
 
 		// obtain the light frustum ranges (given endpoints)
 
@@ -2299,9 +2361,9 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		//used for culling
 
 		for (int j = 0; j < 8; j++) {
-			real_t d_x = x_vec.dot(endpoints[j]);
-			real_t d_y = y_vec.dot(endpoints[j]);
-			real_t d_z = z_vec.dot(endpoints[j]);
+			real_t d_x = x_vec.dot(receiver_endpoints[j]);
+			real_t d_y = y_vec.dot(receiver_endpoints[j]);
+			real_t d_z = z_vec.dot(receiver_endpoints[j]);
 
 			if (j == 0 || d_x < x_min) {
 				x_min = d_x;
@@ -2372,6 +2434,14 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			x_min_cam = Math::snapped(x_vec.dot(center) - radius - soft_shadow_expand, unit);
 			y_max_cam = Math::snapped(y_vec.dot(center) + radius + soft_shadow_expand, unit);
 			y_min_cam = Math::snapped(y_vec.dot(center) - radius - soft_shadow_expand, unit);
+		}
+
+		if (staggered) {
+			// The larger view only matters inside of the shadow map.
+			x_max = MIN(x_max, x_max_cam);
+			x_min = MAX(x_min, x_min_cam);
+			y_max = MIN(y_max, y_max_cam);
+			y_min = MAX(y_min, y_min_cam);
 		}
 
 		//now that we know all ranges, we can proceed to make the light frustum planes, for culling octree
@@ -3293,6 +3363,9 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 							continue;
 						}
 						for (uint32_t k = 0; k < cull_data.cull->shadows[j].cascade_count; k++) {
+							if (!cull_data.cull->shadows[j].cascades[k].redraw) {
+								continue;
+							}
 							if (!IN_FRUSTUM(cull_data.cull->shadows[j].cascades[k].frustum)) {
 								continue;
 							}
@@ -3439,8 +3512,19 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		real_t fog_length = scene_render->is_environment(p_environment) && scene_render->environment_get_volumetric_fog_enabled(p_environment) ? scene_render->environment_get_volumetric_fog_length(p_environment) : 0.0f;
 		real_t ground_level = scenario->indexers[Scenario::INDEXER_GEOMETRY].get_bounds().position.y;
 
+		// In low processor mode there may be no next frame that brings kept splits up to date.
+		bool stagger_splits = stagger_far_splits && p_reflection_probe.is_null() && !OS::get_singleton()->is_in_low_processor_usage_mode();
+		uint64_t frame = RSG::rasterizer->get_frame_number();
+		bool can_keep_splits = cull.shadow_viewport == p_viewport && cull.shadow_frame + 1 == frame && cull.shadow_atlas_count == (uint32_t)lights_with_shadow.size();
+
 		for (int i = 0; i < lights_with_shadow.size(); i++) {
-			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, ground_level, fog_length);
+			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, ground_level, fog_length, stagger_splits, can_keep_splits);
+		}
+
+		if (lights_with_shadow.size()) {
+			cull.shadow_viewport = stagger_splits ? p_viewport : RID();
+			cull.shadow_frame = frame;
+			cull.shadow_atlas_count = lights_with_shadow.size();
 		}
 	}
 
@@ -3533,14 +3617,22 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 		// Directional Shadows
 
+		bool keeps_splits = false;
+		for (uint32_t i = 0; i < cull.shadow_count; i++) {
+			for (uint32_t j = 0; j < cull.shadows[i].cascade_count; j++) {
+				keeps_splits = keeps_splits || !cull.shadows[i].cascades[j].redraw;
+			}
+		}
+
 		for (uint32_t i = 0; i < cull.shadow_count; i++) {
 			for (uint32_t j = 0; j < cull.shadows[i].cascade_count; j++) {
 				const Cull::Shadow::Cascade &c = cull.shadows[i].cascades[j];
 				//			print_line("shadow " + itos(i) + " cascade " + itos(j) + " elements: " + itos(c.cull_result.size()));
 				RSG::light_storage->light_instance_set_shadow_transform(cull.shadows[i].light_instance, c.projection, c.transform, c.zfar, c.split, j, c.shadow_texel_size, c.bias_scale, c.range_begin, c.uv_scale);
-				if (max_shadows_used == MAX_UPDATE_SHADOWS) {
+				if (!c.redraw || max_shadows_used == MAX_UPDATE_SHADOWS) {
 					continue;
 				}
+				render_shadow_data[max_shadows_used].clear_region = keeps_splits;
 				render_shadow_data[max_shadows_used].light = cull.shadows[i].light_instance;
 				render_shadow_data[max_shadows_used].pass = j;
 				render_shadow_data[max_shadows_used].instances.merge_unordered(scene_cull_result.directional_shadows[i].cascade_geometry_instances[j]);
@@ -4570,6 +4662,7 @@ RendererSceneCull::RendererSceneCull() {
 
 	indexer_update_iterations = GLOBAL_GET("rendering/limits/spatial_indexer/update_iterations_per_frame");
 	thread_cull_threshold = GLOBAL_GET("rendering/limits/spatial_indexer/threaded_cull_minimum_instances");
+	stagger_far_splits = GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/stagger_far_splits") && !Engine::get_singleton()->is_editor_hint();
 	thread_cull_threshold = MAX(thread_cull_threshold, (uint32_t)WorkerThreadPool::get_singleton()->get_thread_count()); //make sure there is at least one thread per CPU
 	RendererSceneOcclusionCull::HZBuffer::occlusion_jitter_enabled = GLOBAL_GET("rendering/occlusion_culling/jitter_projection");
 
