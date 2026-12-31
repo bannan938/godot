@@ -140,6 +140,10 @@
 			The material's blend mode.
 			[b]Note:[/b] Values other than [code]Mix[/code] force the object into the transparent pipeline.
 		</member>
+		<member name="bone_animation_texture" type="Texture2D" setter="set_bone_animation_texture" getter="get_bone_animation_texture">
+			A [BoneAnimationTexture] with skeleton animations that the vertex shader plays. Use this for the instances of a [MultiMesh] whose mesh has bone weights. The custom data of each instance selects the animation, see [method BoneAnimationTexture.get_instance_custom_data].
+			[b]Note:[/b] Don't use such a material on a [MeshInstance3D] that has a [Skeleton3D], as the bones would move the mesh twice.
+		</member>
 		<member name="clearcoat" type="float" setter="set_clearcoat" getter="get_clearcoat" default="1.0">
 			Sets the strength of the clearcoat effect. Setting to [code]0[/code] looks the same as disabling the clearcoat effect.
 		</member>
