@@ -39,6 +39,30 @@
 #define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x4
 #endif
 
+// Checks if any process in the job runs the main executable, for example after the editor restarted itself.
+static bool is_main_executable_running(HANDLE p_job_handle, PCWSTR p_exe_name) {
+	static BYTE buffer[sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) + 4096 * sizeof(ULONG_PTR)] = {};
+	JOBOBJECT_BASIC_PROCESS_ID_LIST *list = (JOBOBJECT_BASIC_PROCESS_ID_LIST *)buffer;
+	if (!QueryInformationJobObject(p_job_handle, JobObjectBasicProcessIdList, list, sizeof(buffer), nullptr)) {
+		return true; // Unknown, keep waiting.
+	}
+
+	for (DWORD i = 0; i < list->NumberOfProcessIdsInList; i++) {
+		HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, false, (DWORD)list->ProcessIdList[i]);
+		if (!process) {
+			continue;
+		}
+		static WCHAR process_name[32767] = {};
+		DWORD process_name_size = 32767;
+		bool found = WaitForSingleObject(process, 0) == WAIT_TIMEOUT && QueryFullProcessImageNameW(process, 0, process_name, &process_name_size) && lstrcmpiW(PathFindFileNameW(process_name), PathFindFileNameW(p_exe_name)) == 0;
+		CloseHandle(process);
+		if (found) {
+			return true;
+		}
+	}
+	return false;
+}
+
 int main(int argc, char *argv[]) {
 	// Get executable name.
 	WCHAR exe_name[32767] = {};
@@ -160,13 +184,21 @@ int main(int argc, char *argv[]) {
 	ResumeThread(pi.hThread);
 	CloseHandle(pi.hThread);
 
-	// Wait until main process and all of its children are finished.
+	// Wait until the main process and all of its children running the same executable are finished.
+	// Other children are not waited for, build servers started by `dotnet` stay alive for a long time.
 	DWORD completion_code = 0;
 	ULONG_PTR completion_key = 0;
 	LPOVERLAPPED overlapped = nullptr;
 
-	while (GetQueuedCompletionStatus(io_port_handle, &completion_code, &completion_key, &overlapped, INFINITE)) {
-		if ((HANDLE)completion_key == job_handle && completion_code == JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO) {
+	while (true) {
+		if (GetQueuedCompletionStatus(io_port_handle, &completion_code, &completion_key, &overlapped, 500)) {
+			if ((HANDLE)completion_key == job_handle && completion_code == JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO) {
+				break;
+			}
+		} else if (GetLastError() != WAIT_TIMEOUT) {
+			break;
+		}
+		if (WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0 && !is_main_executable_running(job_handle, exe_name)) {
 			break;
 		}
 	}
