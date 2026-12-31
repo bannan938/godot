@@ -1829,6 +1829,13 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 void RenderForwardClustered::_process_raytraced_ao(Ref<RenderSceneBuffersRD> p_render_buffers, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_environment, RID p_normal_buffer, const RenderSceneDataRD *p_scene_data) {
 	RENDER_TIMESTAMP("Process Raytraced AO");
 
+	if (!p_render_buffers->has_texture(RB_SCOPE_RAYTRACED_AO, RB_TEX_RAYTRACED_AO_HISTORY_0)) {
+		// Raytraced ambient occlusion starts in this viewport, so the buffers of SSAO are not needed anymore.
+		// SSAO makes them again if it is used later.
+		p_render_buffers->clear_context(RB_SCOPE_SSAO);
+		p_render_buffers->clear_context(RB_SCOPE_GTAO);
+	}
+
 	// The same texture that SSAO writes, so that the scene shader doesn't need to know the difference.
 	if (!p_render_buffers->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
 		p_render_buffers->create_texture(RB_SCOPE_SSAO, RB_FINAL, RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1);
@@ -2127,6 +2134,16 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		const bool use_raytraced_ao = want_raytraced_ao && tlas_ready;
 		if (use_raytraced_ao) {
 			_process_raytraced_ao(rb, rb_data, p_render_data->environment, p_normal_roughness_slices[0], p_render_data->scene_data);
+		} else if (rb->has_texture(RB_SCOPE_RAYTRACED_AO, RB_TEX_RAYTRACED_AO_HISTORY_0)) {
+			// Raytraced ambient occlusion is not used in this viewport anymore.
+			rb->clear_context(RB_SCOPE_RAYTRACED_AO);
+		}
+
+		if (!want_raytraced_ao && !p_use_raytraced_shadows && rb_data->raytracing.tlas.is_valid()) {
+			// No effect traces rays in this viewport anymore.
+			RD::get_singleton()->free_rid(rb_data->raytracing.tlas);
+			rb_data->raytracing.tlas = RID();
+			rb_data->raytracing.tlas_max_instances = 0;
 		}
 
 		if ((p_use_ssao && !use_raytraced_ao) || p_use_ssil) {
@@ -2191,6 +2208,10 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	// can't be made, the scene shader reads the shadow cascades as usual.
 	if (use_raytraced_shadows) {
 		_process_raytraced_shadows(rb, rb_data, p_render_data);
+	}
+	if (rb_data.is_valid() && !rb_data->raytracing.shadows_ready && rb->has_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_MASK)) {
+		// No shadow was traced in this viewport, so the buffers of raytraced shadows are not needed anymore.
+		rb->clear_context(RB_SCOPE_RAYTRACED_SHADOWS);
 	}
 
 	if (rb_data.is_valid()) {
