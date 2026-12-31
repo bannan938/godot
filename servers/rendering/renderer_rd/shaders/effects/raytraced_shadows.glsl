@@ -181,6 +181,7 @@ void main() {
 	// Surfaces that just came into view have nothing to blend with, so they get more rays.
 	int soft_ray_count = history_length < 0.5 ? params.ray_count * 4 : params.ray_count;
 	history_length = min(history_length + 1.0, max(params.history_max, 1.0));
+	float history_per_light[MAX_LIGHTS] = float[MAX_LIGHTS](history_visibility.r, history_visibility.g, history_visibility.b, history_visibility.a);
 #endif
 
 	// The rays start a little away from the surface. The distance grows with the distance to the camera, as the
@@ -188,7 +189,7 @@ void main() {
 	float origin_offset = 0.005 + 0.002 * view_distance;
 
 	uint seed = hash(uint(pos.x) + uint(pos.y) * 8192U + params.frame * 67108864U);
-	vec4 visibility = vec4(1.0);
+	float visibility[MAX_LIGHTS] = float[MAX_LIGHTS](1.0, 1.0, 1.0, 1.0);
 	for (uint i = 0; i < params.light_count; i++) {
 		// Shadows end at the same distance as those of the shadow cascades, where the scene shader fades them out.
 		if (-view_pos.z > params.lights[i].max_distance) {
@@ -224,7 +225,7 @@ void main() {
 			float blend = 1.0 / history_length;
 			// A history that is fully lit or fully in shadow is not in a penumbra. If the rays say the opposite
 			// then something moved, and the history is left faster, so that shadows don't trail behind objects.
-			float history = history_visibility[i];
+			float history = history_per_light[i];
 			if (abs(lit - history) > 0.5 && abs(history - 0.5) > 0.48) {
 				blend = max(blend, 0.5);
 			}
@@ -234,7 +235,7 @@ void main() {
 #endif
 	}
 
-	imageStore(dest_image, pos, visibility);
+	imageStore(dest_image, pos, vec4(visibility[0], visibility[1], visibility[2], visibility[3]));
 #ifndef MODE_HARD
 	imageStore(dest_surface, pos, vec4(view_distance, history_length, 0.0, 0.0));
 #endif
