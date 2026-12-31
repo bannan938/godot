@@ -70,19 +70,10 @@ private:
 		uint64_t last_used = 0;
 	};
 
-	struct SurfaceKey {
-		const void *surface = nullptr;
-		RID material;
-
-		bool operator==(const SurfaceKey &p_key) const { return surface == p_key.surface && material == p_key.material; }
-		uint32_t hash() const { return hash_fmix32(hash_murmur3_one_64(material.get_id(), hash_murmur3_one_64((uint64_t)surface))); }
-	};
-
 	bool supported = false;
 	uint64_t update_count = 0;
 
 	LocalVector<AlphaSurface> surfaces;
-	HashMap<SurfaceKey, uint32_t> surface_ids;
 	RID surface_buffer;
 	uint32_t surface_buffer_capacity = 0;
 
@@ -94,7 +85,7 @@ private:
 	bool uniform_set_dirty = true;
 
 	uint32_t _texture_get_slot(RID p_texture);
-	uint32_t _surface_create(void *p_surface, RID p_material, const MaterialStorage::ShaderData *p_shader);
+	static void _material_update(MaterialStorage::MaterialData *p_material, const MaterialStorage::ShaderData *p_shader);
 
 public:
 	// Shaders that include raytracing_alpha_inc.glsl need two variants: one without defines, for scenes without such
@@ -106,7 +97,7 @@ public:
 	void begin();
 	// The ID goes into the instance in the acceleration structure, which must not be opaque.
 	// Returns INVALID_ID if the holes of the surface can't be told from its material.
-	uint32_t surface_get_id(void *p_surface, RID p_material, const MaterialStorage::ShaderData *p_shader);
+	uint32_t surface_get_id(void *p_surface, MaterialStorage::MaterialData *p_material, const MaterialStorage::ShaderData *p_shader);
 	void end();
 
 	// Whether rays can hit any such surface, which needs the variant with the defines.
