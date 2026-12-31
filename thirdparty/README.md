@@ -25,11 +25,15 @@ Files extracted from upstream source:
 
 Files extracted from `Kits/FidelityFX` in the upstream source:
 
-- `api/include/ffx_api.h`, `api/include/ffx_api_types.h` and `api/include/vk/ffx_api_vk.h`
+- `api/include/ffx_api.h`, `api/include/ffx_api_types.h`, `api/include/dx12/ffx_api_dx12.h` and `api/include/vk/ffx_api_vk.h`
 - `upscalers/include/ffx_upscale.h`
 - `LICENSE.txt` is taken from the header of these files
 
 These are only the headers. The library itself has another license and is not included.
+
+Patches:
+
+- `0001-mingw-getdesc.patch`
 
 
 ## amd-fsr

@@ -83,7 +83,7 @@ private:
 	void _destroy_context(FSR4Context *p_context);
 
 public:
-	static String get_library_path();
+	static String get_library_path(bool p_d3d12);
 
 	bool is_available() const { return available; }
 	FSR4Context *create_context(Size2i p_internal_size, Size2i p_target_size);

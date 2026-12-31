@@ -603,7 +603,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 
 #ifdef FSR4_ENABLED
 	// The extensions are only for the library, so don't enable them without it.
-	fsr4_support = FileAccess::exists(RendererRD::FSR4Effect::get_library_path());
+	fsr4_support = FileAccess::exists(RendererRD::FSR4Effect::get_library_path(false));
 	if (fsr4_support) {
 		_register_requested_device_extension(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME, false);
 		_register_requested_device_extension(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, false);

@@ -42,6 +42,17 @@
 #include <thirdparty/amd-fidelityfx/api/include/vk/ffx_api_vk.h>
 #include <thirdparty/amd-fidelityfx/upscalers/include/ffx_upscale.h>
 
+#ifdef D3D12_ENABLED
+#include <drivers/d3d12/godot_d3dx12.h>
+
+// The headers for both drivers give the same names to different callback types. They are not used here.
+#define PfnFfxResourceAllocatorFunc PfnFfxResourceAllocatorFuncDX12
+#define PfnFfxResourceDeallocatorFunc PfnFfxResourceDeallocatorFuncDX12
+#include <thirdparty/amd-fidelityfx/api/include/dx12/ffx_api_dx12.h>
+#undef PfnFfxResourceAllocatorFunc
+#undef PfnFfxResourceDeallocatorFunc
+#endif // D3D12_ENABLED
+
 using namespace RendererRD;
 
 namespace RendererRD {
@@ -55,6 +66,9 @@ struct FSR4Context {
 	ffxCreateContextDescUpscale upscale_desc = {};
 	ffxCreateContextDescUpscaleVersion version_desc = {};
 	ffxCreateBackendVKDesc backend_desc = {};
+#ifdef D3D12_ENABLED
+	ffxCreateBackendDX12Desc backend_desc_d3d12 = {};
+#endif
 };
 
 } // namespace RendererRD
@@ -72,7 +86,17 @@ struct FSR4Effect::CallbackArgs {
 	ffxDispatchDescUpscale desc = {};
 };
 
+static bool _is_d3d12() {
+	return RD::get_singleton()->get_device_api_name() == "D3D12";
+}
+
 static FfxApiResource _get_resource(RID p_texture, const Size2i &p_size, uint32_t p_usage, uint32_t p_state) {
+#ifdef D3D12_ENABLED
+	if (_is_d3d12()) {
+		return ffxApiGetResourceDX12((ID3D12Resource *)RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, p_texture), p_state, p_usage);
+	}
+#endif
+
 	FfxApiResource resource = {};
 	const VkFormat format = VkFormat(RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE_DATA_FORMAT, p_texture));
 	resource.resource = reinterpret_cast<void *>(RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, p_texture));
@@ -93,8 +117,8 @@ static FfxApiResource _get_resource(RID p_texture, const Size2i &p_size, uint32_
 	return resource;
 }
 
-String FSR4Effect::get_library_path() {
-	return OS::get_singleton()->get_executable_path().get_base_dir().path_join("amd_fidelityfx_loader_vk.dll");
+String FSR4Effect::get_library_path(bool p_d3d12) {
+	return OS::get_singleton()->get_executable_path().get_base_dir().path_join(p_d3d12 ? "amd_fidelityfx_loader_dx12.dll" : "amd_fidelityfx_loader_vk.dll");
 }
 
 FSR4Context *FSR4Effect::create_context(Size2i p_internal_size, Size2i p_target_size) {
@@ -103,13 +127,21 @@ FSR4Context *FSR4Effect::create_context(Size2i p_internal_size, Size2i p_target_
 	FSR4Context *context = memnew(FSR4Context);
 	context->target_size = p_target_size;
 
-	context->backend_desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
-	context->backend_desc.deviceContext.vkDevice = (VkDevice)RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_LOGICAL_DEVICE);
-	context->backend_desc.deviceContext.vkPhysicalDevice = (VkPhysicalDevice)RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_PHYSICAL_DEVICE);
-	context->backend_desc.deviceContext.vkDeviceProcAddr = vkGetDeviceProcAddr;
-
 	context->version_desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE_VERSION;
-	context->version_desc.header.pNext = &context->backend_desc.header;
+#ifdef D3D12_ENABLED
+	if (_is_d3d12()) {
+		context->backend_desc_d3d12.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
+		context->backend_desc_d3d12.device = (ID3D12Device *)RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_LOGICAL_DEVICE);
+		context->version_desc.header.pNext = &context->backend_desc_d3d12.header;
+	} else
+#endif
+	{
+		context->backend_desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
+		context->backend_desc.deviceContext.vkDevice = (VkDevice)RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_LOGICAL_DEVICE);
+		context->backend_desc.deviceContext.vkPhysicalDevice = (VkPhysicalDevice)RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_PHYSICAL_DEVICE);
+		context->backend_desc.deviceContext.vkDeviceProcAddr = vkGetDeviceProcAddr;
+		context->version_desc.header.pNext = &context->backend_desc.header;
+	}
 	context->version_desc.version = FFX_UPSCALER_VERSION;
 
 	context->upscale_desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
@@ -219,8 +251,9 @@ FSR4Effect::FSR4Effect() {
 		return;
 	}
 
-	const Error err = OS::get_singleton()->open_dynamic_library(get_library_path(), library);
-	ERR_FAIL_COND_MSG(err != OK, "Couldn't open the FSR 4 library: " + get_library_path());
+	const String library_path = get_library_path(_is_d3d12());
+	const Error err = OS::get_singleton()->open_dynamic_library(library_path, library);
+	ERR_FAIL_COND_MSG(err != OK, "Couldn't open the FSR 4 library: " + library_path);
 
 	void *create_context_ptr = nullptr;
 	void *destroy_context_ptr = nullptr;
@@ -245,7 +278,10 @@ FSR4Effect::FSR4Effect() {
 
 FSR4Effect::~FSR4Effect() {
 	if (!pending_frees.is_empty()) {
-		vkDeviceWaitIdle((VkDevice)RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_LOGICAL_DEVICE));
+		// Reading a buffer waits until the GPU has finished all frames.
+		RID buffer = RD::get_singleton()->storage_buffer_create(sizeof(uint32_t));
+		RD::get_singleton()->buffer_get_data(buffer);
+		RD::get_singleton()->free_rid(buffer);
 		for (const PendingFree &pending_free : pending_frees) {
 			_destroy_context(pending_free.context);
 		}

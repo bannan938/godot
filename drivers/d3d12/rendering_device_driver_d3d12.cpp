@@ -32,9 +32,11 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "drivers/d3d12/d3d12_hooks.h"
 #include "drivers/d3d12/rendering_context_driver_d3d12.h"
+#include "servers/rendering/renderer_rd/effects/fsr4.h"
 
 #include <drivers/d3d12/godot_d3d12ma.h>
 #include <drivers/d3d12/godot_nir.h>
@@ -6015,6 +6017,17 @@ uint64_t RenderingDeviceDriverD3D12::get_resource_native_handle(DriverResource p
 		case DRIVER_RESOURCE_RENDER_PIPELINE: {
 			return p_driver_id.id;
 		}
+		case DRIVER_RESOURCE_COMMAND_BUFFER: {
+			// Other code will record commands, so set everything again that it may change.
+			CommandBufferInfo *cmd_buf_info = (CommandBufferInfo *)p_driver_id.id;
+			cmd_buf_info->graphics_pso = nullptr;
+			cmd_buf_info->graphics_root_signature_crc = 0;
+			cmd_buf_info->compute_pso = nullptr;
+			cmd_buf_info->compute_root_signature_crc = 0;
+			cmd_buf_info->pending_dyn_params = true;
+			cmd_buf_info->descriptor_heaps_set = false;
+			return (uint64_t)cmd_buf_info->cmd_list.Get();
+		}
 		default: {
 			return 0;
 		}
@@ -6135,6 +6148,11 @@ bool RenderingDeviceDriverD3D12::has_feature(Features p_feature) {
 			return true;
 		case SUPPORTS_GPU_MAPPABLE_BUFFER:
 			return misc_features_support.uma_supported || misc_features_support.gpu_upload_heap_supported;
+#ifdef FSR4_ENABLED
+		case SUPPORTS_FSR4:
+			// Without enhanced barriers, textures only change their state when they are bound by the engine.
+			return barrier_capabilities.enhanced_barriers_supported && FileAccess::exists(RendererRD::FSR4Effect::get_library_path(true));
+#endif
 		default:
 			return false;
 	}
