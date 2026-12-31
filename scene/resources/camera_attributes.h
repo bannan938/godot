@@ -58,6 +58,12 @@ protected:
 	virtual void _update_auto_exposure() {}
 	void _update_auto_exposure_histogram();
 
+	float lens_vignette_intensity = 0.0;
+	float lens_vignette_smoothness = 0.5;
+	float lens_chromatic_aberration = 0.0;
+	float lens_film_grain = 0.0;
+	void _update_lens_effects();
+
 public:
 	virtual RID get_rid() const override;
 	virtual float calculate_exposure_normalization() const { return 1.0; }
@@ -79,6 +85,15 @@ public:
 	float get_auto_exposure_histogram_low_percent() const;
 	void set_auto_exposure_histogram_high_percent(float p_percent);
 	float get_auto_exposure_histogram_high_percent() const;
+
+	void set_lens_vignette_intensity(float p_intensity);
+	float get_lens_vignette_intensity() const;
+	void set_lens_vignette_smoothness(float p_smoothness);
+	float get_lens_vignette_smoothness() const;
+	void set_lens_chromatic_aberration(float p_amount);
+	float get_lens_chromatic_aberration() const;
+	void set_lens_film_grain(float p_amount);
+	float get_lens_film_grain() const;
 
 	CameraAttributes();
 	~CameraAttributes();

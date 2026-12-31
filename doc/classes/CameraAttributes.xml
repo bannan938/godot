@@ -42,5 +42,18 @@
 			If [member auto_exposure_enabled] is [code]true[/code], this can be used as a method of exposure compensation, doubling the value will increase the exposure value (measured in EV100) by 1 stop.
 			[b]Note:[/b] Only available when [member ProjectSettings.rendering/lights_and_shadows/use_physical_light_units] is enabled.
 		</member>
+		<member name="lens_chromatic_aberration" type="float" setter="set_lens_chromatic_aberration" getter="get_lens_chromatic_aberration" default="0.0">
+			The amount of chromatic aberration: red and blue are shifted apart towards the corners of the picture, as a simple lens does. At [code]1.0[/code] the shift in the corners is 1.5% of the picture. [code]0.0[/code] turns the effect off.
+			[b]Note:[/b] Lens effects are only supported in the Forward+ and Mobile rendering methods, not Compatibility. They are applied to the finished picture, after tonemapping, antialiasing, upscaling and sharpening, and cost one extra pass over the picture if any of them is used.
+		</member>
+		<member name="lens_film_grain" type="float" setter="set_lens_film_grain" getter="get_lens_film_grain" default="0.0">
+			The strength of the film grain, a fine noise that changes every frame. It is weaker in the brightest and the darkest parts of the picture. [code]0.0[/code] turns the effect off.
+		</member>
+		<member name="lens_vignette_intensity" type="float" setter="set_lens_vignette_intensity" getter="get_lens_vignette_intensity" default="0.0">
+			How much the corners of the picture are darkened. At [code]1.0[/code] the corners are black. [code]0.0[/code] turns the effect off.
+		</member>
+		<member name="lens_vignette_smoothness" type="float" setter="set_lens_vignette_smoothness" getter="get_lens_vignette_smoothness" default="0.5">
+			How far the vignette reaches towards the center of the picture. With a low value only the corners are darkened and the transition is short. With [code]1.0[/code] the darkening starts at the center.
+		</member>
 	</members>
 </class>

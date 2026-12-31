@@ -58,6 +58,26 @@ TEST_CASE("[SceneTree][CameraAttributes] Auto exposure histogram") {
 	CHECK_FALSE(attributes->is_auto_exposure_histogram_enabled());
 }
 
+TEST_CASE("[SceneTree][CameraAttributes] Lens effects") {
+	Ref<CameraAttributesPractical> attributes;
+	attributes.instantiate();
+
+	// All lens effects are off by default, so that the picture of existing projects does not change.
+	CHECK(attributes->get_lens_vignette_intensity() == doctest::Approx(0.0));
+	CHECK(attributes->get_lens_vignette_smoothness() == doctest::Approx(0.5));
+	CHECK(attributes->get_lens_chromatic_aberration() == doctest::Approx(0.0));
+	CHECK(attributes->get_lens_film_grain() == doctest::Approx(0.0));
+
+	attributes->set_lens_vignette_intensity(0.4);
+	attributes->set_lens_vignette_smoothness(0.8);
+	attributes->set_lens_chromatic_aberration(0.25);
+	attributes->set_lens_film_grain(0.1);
+	CHECK(attributes->get_lens_vignette_intensity() == doctest::Approx(0.4));
+	CHECK(attributes->get_lens_vignette_smoothness() == doctest::Approx(0.8));
+	CHECK(attributes->get_lens_chromatic_aberration() == doctest::Approx(0.25));
+	CHECK(attributes->get_lens_film_grain() == doctest::Approx(0.1));
+}
+
 } // namespace TestCameraAttributes
 
 #endif // _3D_DISABLED

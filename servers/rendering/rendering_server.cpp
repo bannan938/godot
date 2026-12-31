@@ -3205,6 +3205,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("camera_attributes_set_exposure", "camera_attributes", "multiplier", "normalization"), &RenderingServer::camera_attributes_set_exposure);
 	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_exposure", "camera_attributes", "enable", "min_sensitivity", "max_sensitivity", "speed", "scale"), &RenderingServer::camera_attributes_set_auto_exposure);
 	ClassDB::bind_method(D_METHOD("camera_attributes_set_auto_exposure_histogram", "camera_attributes", "enable", "low_fraction", "high_fraction"), &RenderingServer::camera_attributes_set_auto_exposure_histogram);
+	ClassDB::bind_method(D_METHOD("camera_attributes_set_lens_effects", "camera_attributes", "vignette_intensity", "vignette_smoothness", "chromatic_aberration", "film_grain"), &RenderingServer::camera_attributes_set_lens_effects);
 	ClassDB::bind_method(D_METHOD("camera_attributes_set_motion_blur", "camera_attributes", "enabled", "intensity", "velocity_multiplier_object", "velocity_multiplier_camera_movement", "velocity_multiplier_camera_rotation", "activation_threshold", "activation_smoothing"), &RenderingServer::camera_attributes_set_motion_blur);
 
 	BIND_ENUM_CONSTANT(RSE::DOF_BOKEH_BOX);

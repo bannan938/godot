@@ -130,6 +130,51 @@ void CameraAttributes::_update_auto_exposure_histogram() {
 			auto_exposure_histogram_high_percent / 100.0);
 }
 
+void CameraAttributes::set_lens_vignette_intensity(float p_intensity) {
+	lens_vignette_intensity = p_intensity;
+	_update_lens_effects();
+}
+
+float CameraAttributes::get_lens_vignette_intensity() const {
+	return lens_vignette_intensity;
+}
+
+void CameraAttributes::set_lens_vignette_smoothness(float p_smoothness) {
+	lens_vignette_smoothness = p_smoothness;
+	_update_lens_effects();
+}
+
+float CameraAttributes::get_lens_vignette_smoothness() const {
+	return lens_vignette_smoothness;
+}
+
+void CameraAttributes::set_lens_chromatic_aberration(float p_amount) {
+	lens_chromatic_aberration = p_amount;
+	_update_lens_effects();
+}
+
+float CameraAttributes::get_lens_chromatic_aberration() const {
+	return lens_chromatic_aberration;
+}
+
+void CameraAttributes::set_lens_film_grain(float p_amount) {
+	lens_film_grain = p_amount;
+	_update_lens_effects();
+}
+
+float CameraAttributes::get_lens_film_grain() const {
+	return lens_film_grain;
+}
+
+void CameraAttributes::_update_lens_effects() {
+	RS::get_singleton()->camera_attributes_set_lens_effects(
+			get_rid(),
+			lens_vignette_intensity,
+			lens_vignette_smoothness,
+			lens_chromatic_aberration,
+			lens_film_grain);
+}
+
 RID CameraAttributes::get_rid() const {
 	return camera_attributes;
 }
@@ -173,6 +218,15 @@ void CameraAttributes::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_auto_exposure_histogram_high_percent", "percent"), &CameraAttributes::set_auto_exposure_histogram_high_percent);
 	ClassDB::bind_method(D_METHOD("get_auto_exposure_histogram_high_percent"), &CameraAttributes::get_auto_exposure_histogram_high_percent);
 
+	ClassDB::bind_method(D_METHOD("set_lens_vignette_intensity", "intensity"), &CameraAttributes::set_lens_vignette_intensity);
+	ClassDB::bind_method(D_METHOD("get_lens_vignette_intensity"), &CameraAttributes::get_lens_vignette_intensity);
+	ClassDB::bind_method(D_METHOD("set_lens_vignette_smoothness", "smoothness"), &CameraAttributes::set_lens_vignette_smoothness);
+	ClassDB::bind_method(D_METHOD("get_lens_vignette_smoothness"), &CameraAttributes::get_lens_vignette_smoothness);
+	ClassDB::bind_method(D_METHOD("set_lens_chromatic_aberration", "amount"), &CameraAttributes::set_lens_chromatic_aberration);
+	ClassDB::bind_method(D_METHOD("get_lens_chromatic_aberration"), &CameraAttributes::get_lens_chromatic_aberration);
+	ClassDB::bind_method(D_METHOD("set_lens_film_grain", "amount"), &CameraAttributes::set_lens_film_grain);
+	ClassDB::bind_method(D_METHOD("get_lens_film_grain"), &CameraAttributes::get_lens_film_grain);
+
 	ADD_GROUP("Exposure", "exposure_");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "exposure_sensitivity", PROPERTY_HINT_RANGE, "0.1,32000.0,0.1,suffix:ISO"), "set_exposure_sensitivity", "get_exposure_sensitivity");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "exposure_multiplier", PROPERTY_HINT_RANGE, "0.0,8.0,0.001,or_greater"), "set_exposure_multiplier", "get_exposure_multiplier");
@@ -184,6 +238,12 @@ void CameraAttributes::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_exposure_histogram_enabled"), "set_auto_exposure_histogram_enabled", "is_auto_exposure_histogram_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_histogram_low_percent", PROPERTY_HINT_RANGE, "0,100,0.1,suffix:%"), "set_auto_exposure_histogram_low_percent", "get_auto_exposure_histogram_low_percent");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auto_exposure_histogram_high_percent", PROPERTY_HINT_RANGE, "0,100,0.1,suffix:%"), "set_auto_exposure_histogram_high_percent", "get_auto_exposure_histogram_high_percent");
+
+	ADD_GROUP("Lens Effects", "lens_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_vignette_intensity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_lens_vignette_intensity", "get_lens_vignette_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_vignette_smoothness", PROPERTY_HINT_RANGE, "0.01,1,0.01"), "set_lens_vignette_smoothness", "get_lens_vignette_smoothness");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_chromatic_aberration", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_lens_chromatic_aberration", "get_lens_chromatic_aberration");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lens_film_grain", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_lens_film_grain", "get_lens_film_grain");
 }
 
 CameraAttributes::CameraAttributes() {
