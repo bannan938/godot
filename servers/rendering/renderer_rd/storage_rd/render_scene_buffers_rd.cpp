@@ -163,6 +163,7 @@ void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_co
 	view_count = p_config->get_view_count();
 
 	scaling_3d_mode = p_config->get_scaling_3d_mode();
+	scaling_3d_dynamic = p_config->get_scaling_3d_dynamic();
 	msaa_3d = get_nearest_supported_msaa_3d(p_config->get_msaa_3d(), can_be_storage);
 	screen_space_aa = p_config->get_screen_space_aa();
 
@@ -221,6 +222,7 @@ void RenderSceneBuffersRD::configure_for_reflections(const Size2i p_reflection_s
 	internal_size = p_reflection_size;
 	render_target = RID();
 	scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_OFF;
+	scaling_3d_dynamic = false;
 	fsr_sharpness = 0.0;
 	sharpen_intensity = 0.0;
 	msaa_3d = RSE::VIEWPORT_MSAA_DISABLED;

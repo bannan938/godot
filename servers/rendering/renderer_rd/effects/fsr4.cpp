@@ -130,7 +130,7 @@ String FSR4Effect::get_library_path(bool p_d3d12) {
 	return OS::get_singleton()->get_executable_path().get_base_dir().path_join(file);
 }
 
-FSR4Context *FSR4Effect::create_context(Size2i p_internal_size, Size2i p_target_size) {
+FSR4Context *FSR4Effect::create_context(Size2i p_max_internal_size, Size2i p_target_size, bool p_dynamic_resolution) {
 	ERR_FAIL_COND_V(!is_available(), nullptr);
 
 	FSR4Context *context = memnew(FSR4Context);
@@ -156,8 +156,12 @@ FSR4Context *FSR4Effect::create_context(Size2i p_internal_size, Size2i p_target_
 	context->upscale_desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
 	context->upscale_desc.header.pNext = &context->version_desc.header;
 	context->upscale_desc.flags = FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE | FFX_UPSCALE_ENABLE_DEPTH_INVERTED | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE;
-	context->upscale_desc.maxRenderSize.width = p_internal_size.width;
-	context->upscale_desc.maxRenderSize.height = p_internal_size.height;
+	if (p_dynamic_resolution) {
+		// The internal size passed to upscale() may then be anything up to the maximum.
+		context->upscale_desc.flags |= FFX_UPSCALE_ENABLE_DYNAMIC_RESOLUTION;
+	}
+	context->upscale_desc.maxRenderSize.width = p_max_internal_size.width;
+	context->upscale_desc.maxRenderSize.height = p_max_internal_size.height;
 	context->upscale_desc.maxUpscaleSize.width = p_target_size.width;
 	context->upscale_desc.maxUpscaleSize.height = p_target_size.height;
 
@@ -172,7 +176,7 @@ FSR4Context *FSR4Effect::create_context(Size2i p_internal_size, Size2i p_target_
 	version.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
 	if (functions->query(&context->context, &version.header) == FFX_API_RETURN_OK && version.versionName != nullptr) {
 		context->needs_reactive_mask = String(version.versionName).begins_with("3.");
-		print_verbose(vformat("FSR: Upscaling with version %s, from %dx%d to %dx%d.", version.versionName, p_internal_size.width, p_internal_size.height, p_target_size.width, p_target_size.height));
+		print_verbose(vformat("FSR: Upscaling with version %s, from at most %dx%d to %dx%d.", version.versionName, p_max_internal_size.width, p_max_internal_size.height, p_target_size.width, p_target_size.height));
 	}
 
 	return context;

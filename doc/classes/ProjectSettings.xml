@@ -3475,6 +3475,9 @@
 			A larger number is more efficient up to a limit, after that it will only waste RAM (maximum efficiency is achieved when there is no more than 1 pool per frame). A small number could end up with one pool per descriptor, which negatively impacts performance.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
+		<member name="rendering/scaling_3d/dynamic" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], viewports are prepared for [member rendering/scaling_3d/scale] being changed often while the project runs. See [member Viewport.scaling_3d_dynamic]. Only the FSR 2.2 and FSR 4 scaling modes make use of this.
+		</member>
 		<member name="rendering/scaling_3d/fsr_sharpness" type="float" setter="" getter="" default="0.2">
 			Determines how sharp the upscaled image will be when using the FSR upscaling mode. Sharpness halves with every whole number. Values go from 0.0 (sharpest) to 2.0. Values above 2.0 won't make a visible difference.
 		</member>
