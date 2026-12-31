@@ -726,7 +726,8 @@ public:
 		uint64_t uv_address = 0;
 		uint32_t uv_stride = 0;
 		bool uv_compressed = false;
-		Vector2 uv_scale; // Zero if the UVs are not scaled.
+		bool uv_scaled = false;
+		Vector2 uv_scale;
 		uint64_t index_address = 0; // Zero if the surface has no indices.
 		bool index_16_bit = false;
 	};

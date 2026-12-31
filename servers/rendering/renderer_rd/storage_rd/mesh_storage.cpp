@@ -1328,7 +1328,8 @@ bool MeshStorage::mesh_surface_get_raytracing_attributes(void *p_surface, Raytra
 	r_attributes.uv_address = RD::get_singleton()->buffer_get_device_address(s->attribute_buffer) + uv_offset;
 	r_attributes.uv_stride = s->attribute_buffer_size / s->vertex_count;
 	r_attributes.uv_compressed = s->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
-	r_attributes.uv_scale = s->uv_scale == Vector4() ? Vector2() : Vector2(s->uv_scale.x, s->uv_scale.y);
+	r_attributes.uv_scaled = s->uv_scale != Vector4();
+	r_attributes.uv_scale = Vector2(s->uv_scale.x, s->uv_scale.y);
 
 	if (s->index_count > 0) {
 		r_attributes.index_address = RD::get_singleton()->buffer_get_device_address(s->index_buffer);
