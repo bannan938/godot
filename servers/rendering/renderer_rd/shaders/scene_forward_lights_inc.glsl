@@ -244,7 +244,13 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 	if (is_directional || attenuation > HALF_FLT_MIN) {
 		half cNdotL = max(NdotL, half(0.0));
 #if defined(DIFFUSE_BURLEY) || defined(SPECULAR_SCHLICK_GGX) || defined(LIGHT_CLEARCOAT_USED) || defined(LIGHT_SHEEN_USED)
-		hvec3 H = normalize(V + L);
+		hvec3 H = V + L;
+#ifdef EXPLICIT_FP16
+		// Close to zero, half floats are too imprecise to normalize. The light is behind the surface then, so the direction does not matter.
+		H = dot(H, H) > half(1e-4) ? normalize(H) : N;
+#else
+		H = normalize(H);
+#endif
 		half cLdotH = clamp(A + dot(L, H), half(0.0), half(1.0));
 #endif
 
@@ -358,8 +364,16 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 		// https://google.github.io/filament/Filament.html#lighting/occlusion/specularocclusion
 		half f90 = clamp(dot(f0, hvec3(50.0 * 0.33)), metallic, half(1.0));
 		hvec3 F = f0 + (f90 - f0) * cLdotH5;
+#ifdef EXPLICIT_FP16
+		// Half floats can overflow to infinity here, which becomes NaN when multiplied by zero.
+		// The product of N.L and G is always small, so start with it, and clamp every product that can get large.
+		half D_G_NL = saturateHalf(G * cNdotL * D);
+		half intensity = saturateHalf(D_G_NL * saturateHalf(attenuation * cc_attenuation * specular_amount));
+		specular_light += min(intensity * (energy_compensation * F) * light_color, HALF_FLT_MAX);
+#else
 		hvec3 specular_brdf_NL = energy_compensation * cNdotL * D * F * G;
 		specular_light += specular_brdf_NL * light_color * attenuation * cc_attenuation * specular_amount;
+#endif
 #endif
 
 #ifdef USE_SHADOW_TO_OPACITY
