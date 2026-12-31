@@ -4,6 +4,11 @@
 
 #VERSION_DEFINES
 
+#if defined(MODE_OIT) && !defined(BLEND_OIT_USED)
+// Only materials with the render mode "blend_oit" are drawn with this variant. Save the time to compile it for the others.
+void main() {}
+#else
+
 /* Include half precision types. */
 #include "../half_inc.glsl"
 #include "scene_forward_clustered_inc.glsl"
@@ -851,12 +856,18 @@ void main() {
 
 			screen_position);
 }
+#endif // defined(MODE_OIT) && !defined(BLEND_OIT_USED)
 
 #[fragment]
 
 #version 450
 
 #VERSION_DEFINES
+
+#if defined(MODE_OIT) && !defined(BLEND_OIT_USED)
+// Only materials with the render mode "blend_oit" are drawn with this variant. Save the time to compile it for the others.
+void main() {}
+#else
 
 #define SHADER_IS_SRGB false
 #define SHADER_SPACE_FAR 0.0
@@ -1019,6 +1030,10 @@ layout(location = 1) out uvec2 voxel_gi_buffer;
 
 layout(location = 0) out vec4 diffuse_buffer; //diffuse (rgb) and roughness
 layout(location = 1) out vec4 specular_buffer; //specular and SSS (subsurface scatter)
+#elif defined(MODE_OIT)
+
+layout(location = 0) out vec4 oit_accum_buffer; // Sum of the weighted colors (rgb) and weights (a).
+layout(location = 1) out float oit_revealage_buffer; // How much of the background is left.
 #else
 
 layout(location = 0) out vec4 frag_color;
@@ -3202,6 +3217,10 @@ void fragment_shader(in SceneData scene_data) {
 
 	alpha *= scene_data.pass_alpha_multiplier;
 
+#ifdef MODE_OIT
+	vec4 frag_color;
+#endif
+
 #ifdef MODE_UNSHADED
 	frag_color = vec4(albedo, alpha);
 #else
@@ -3216,6 +3235,15 @@ void fragment_shader(in SceneData scene_data) {
 #if defined(PREMUL_ALPHA_USED) && !defined(MODE_RENDER_DEPTH)
 	frag_color.rgb *= premul_alpha;
 #endif //PREMUL_ALPHA_USED
+
+#ifdef MODE_OIT
+	// McGuire and Bavoil 2013, "Weighted Blended Order-Independent Transparency", equation 7: near surfaces count more.
+	// The largest weight is lower than in the paper, so that bright colors fit in half floats.
+	float oit_depth = abs(vertex.z);
+	float oit_weight = frag_color.a * clamp(10.0 / (1e-5 + pow(oit_depth / 5.0, 2.0) + pow(oit_depth / 200.0, 6.0)), 0.01, 100.0);
+	oit_accum_buffer = vec4(frag_color.rgb, 1.0) * oit_weight;
+	oit_revealage_buffer = frag_color.a;
+#endif //MODE_OIT
 
 #endif //MODE_SEPARATE_SPECULAR
 
@@ -3249,3 +3277,4 @@ void main() {
 
 	fragment_shader(scene_data_block.data);
 }
+#endif // defined(MODE_OIT) && !defined(BLEND_OIT_USED)

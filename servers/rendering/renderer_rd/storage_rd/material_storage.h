@@ -64,6 +64,7 @@ public:
 			BLEND_MODE_MUL,
 			BLEND_MODE_ALPHA_TO_COVERAGE,
 			BLEND_MODE_PREMULTIPLIED_ALPHA,
+			BLEND_MODE_OIT, // Order-independent, only in Forward+. Otherwise the same as BLEND_MODE_MIX.
 			BLEND_MODE_DISABLED
 		};
 

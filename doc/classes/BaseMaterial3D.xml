@@ -697,6 +697,11 @@
 		<constant name="BLEND_MODE_PREMULT_ALPHA" value="4" enum="BlendMode">
 			The color of the object is added to the background and the alpha channel is used to mask out the background. This is effectively a hybrid of the blend mix and add modes, useful for effects like fire where you want the flame to add but the smoke to mix. By default, this works with unshaded materials using premultiplied textures. For shaded materials, use the [code]PREMUL_ALPHA_FACTOR[/code] built-in so that lighting can be modulated as well.
 		</constant>
+		<constant name="BLEND_MODE_OIT" value="5" enum="BlendMode">
+			Blends like [constant BLEND_MODE_MIX], but the result does not depend on the order in which the objects are drawn (order-independent transparency). This avoids the sudden changes of [constant BLEND_MODE_MIX] when transparent objects or triangles overlap, for example with smoke, hair or glass. Where several surfaces overlap, their colors are averaged, and near surfaces count more. The result is an approximation that suits thin surfaces best: an almost opaque surface doesn't fully hide the transparent ones behind it.
+			These materials are drawn after all other transparent objects, no matter which one is closer. [member Material.render_priority] has no effect on them, and they never write depth in the transparent pass. Using at least one costs some video memory and rendering time.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, and not in [ReflectionProbe]s. Otherwise, this is the same as [constant BLEND_MODE_MIX].
+		</constant>
 		<constant name="ALPHA_ANTIALIASING_OFF" value="0" enum="AlphaAntiAliasing">
 			Disables Alpha AntiAliasing for the material.
 		</constant>
