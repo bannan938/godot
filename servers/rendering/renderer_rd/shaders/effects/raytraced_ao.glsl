@@ -5,6 +5,9 @@
 #VERSION_DEFINES
 
 #extension GL_EXT_ray_query : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
 
 // Ambient occlusion from hardware raytracing.
 // Each pixel sends a few short rays over the hemisphere of its surface and counts what they hit.
@@ -39,6 +42,8 @@ layout(set = 0, binding = 5, std140) uniform Params {
 }
 params;
 
+#include "../raytracing_alpha_inc.glsl"
+
 #define M_TAU 6.28318530718
 
 // Instances that are drawn in the view, as opposed to those that only cast shadows.
@@ -66,8 +71,11 @@ uint hash(uint p_x) {
 // Occlusion of one ray: 1 for a hit at the surface, falling to 0 at the end of the ray.
 float trace_occlusion(vec3 p_origin, vec3 p_direction) {
 	rayQueryEXT ray_query;
-	rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsOpaqueEXT, INSTANCE_MASK_VISIBLE, p_origin, 0.0, p_direction, params.radius);
+	rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsNoneEXT, INSTANCE_MASK_VISIBLE, p_origin, 0.0, p_direction, params.radius);
 	while (rayQueryProceedEXT(ray_query)) {
+		if (ray_candidate_is_solid(ray_query)) {
+			rayQueryConfirmIntersectionEXT(ray_query);
+		}
 	}
 	if (rayQueryGetIntersectionTypeEXT(ray_query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
 		return 0.0;

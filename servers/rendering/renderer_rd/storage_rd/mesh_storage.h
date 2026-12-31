@@ -712,6 +712,17 @@ public:
 	// Must be called outside of draw, compute and raytracing lists.
 	RID mesh_instance_surface_get_raytracing_blas(RID p_mesh_instance, uint32_t p_surface_index);
 
+	// Where the UVs of a surface are in the memory of the GPU. They are the same for deformed surfaces.
+	struct RaytracingAttributes {
+		uint64_t uv_address = 0;
+		uint32_t uv_stride = 0;
+		bool uv_compressed = false;
+		Vector2 uv_scale; // Zero if the UVs are not scaled.
+		uint64_t index_address = 0; // Zero if the surface has no indices.
+		bool index_16_bit = false;
+	};
+	bool mesh_surface_get_raytracing_attributes(void *p_surface, RaytracingAttributes &r_attributes) const;
+
 	// Builds queued acceleration structures. Call once per frame, outside of draw, compute and raytracing lists.
 	void raytracing_update();
 

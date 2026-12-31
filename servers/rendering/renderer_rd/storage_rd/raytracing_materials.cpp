@@ -1,0 +1,249 @@
+/**************************************************************************/
+/*  raytracing_materials.cpp                                              */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "raytracing_materials.h"
+
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+
+using namespace RendererRD;
+
+uint32_t RaytracingMaterials::_texture_get_slot(RID p_texture) {
+	HashMap<RID, uint32_t>::Iterator E = texture_slot_ids.find(p_texture);
+	if (E) {
+		texture_slots[E->value].last_used = update_count;
+		return E->value;
+	}
+
+	uint32_t slot = texture_slots.size();
+	if (slot == MAX_TEXTURES) {
+		// Take the place of a texture that isn't in use anymore.
+		for (slot = 0; slot < MAX_TEXTURES; slot++) {
+			if (texture_slots[slot].last_used != update_count) {
+				texture_slot_ids.erase(texture_slots[slot].texture);
+				break;
+			}
+		}
+		if (slot == MAX_TEXTURES) {
+			WARN_PRINT_ONCE(vformat("Raytracing supports up to %d different albedo textures on materials with alpha scissor at a time. Surfaces with further textures are ignored by rays.", MAX_TEXTURES));
+			return INVALID_ID;
+		}
+	} else {
+		texture_slots.push_back(TextureSlot());
+	}
+
+	texture_slots[slot].texture = p_texture;
+	texture_slots[slot].last_used = update_count;
+	texture_slot_ids[p_texture] = slot;
+	uniform_set_dirty = true;
+	return slot;
+}
+
+uint32_t RaytracingMaterials::_surface_create(void *p_surface, RID p_material, const MaterialStorage::ShaderData *p_shader) {
+	const StringName names[5] = { SNAME("texture_albedo"), SNAME("albedo"), SNAME("alpha_scissor_threshold"), SNAME("uv1_scale"), SNAME("uv1_offset") };
+	Variant values[5];
+	for (int i = 0; i < 5; i++) {
+		// The names are those of BaseMaterial3D. A shader without them cuts its holes in a way that isn't known here.
+		if (!p_shader->uniforms.has(names[i])) {
+			return INVALID_ID;
+		}
+		values[i] = MaterialStorage::get_singleton()->material_get_param(p_material, names[i]);
+		if (values[i].get_type() == Variant::NIL) {
+			values[i] = p_shader->get_default_parameter(names[i]);
+		}
+	}
+	if (p_shader->uniforms.has(SNAME("uv1_blend_sharpness"))) {
+		// Triplanar mapping doesn't use the UVs.
+		return INVALID_ID;
+	}
+
+	MeshStorage::RaytracingAttributes attributes;
+	if (!MeshStorage::get_singleton()->mesh_surface_get_raytracing_attributes(p_surface, attributes)) {
+		return INVALID_ID;
+	}
+
+	const float alpha = values[1].get_type() == Variant::COLOR ? values[1].operator Color().a : 1.0f;
+	if (alpha <= 0.0f) {
+		return INVALID_ID;
+	}
+
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	RID texture;
+	if (values[0].get_type() == Variant::RID && texture_storage->owns_texture(values[0])) {
+		if (texture_storage->texture_get_type(values[0]) != TextureStorage::TYPE_2D) {
+			return INVALID_ID;
+		}
+		texture = texture_storage->texture_get_rd_texture(values[0]);
+	}
+	if (texture.is_null()) {
+		texture = texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+	}
+
+	AlphaSurface surface;
+	surface.texture = _texture_get_slot(texture);
+	if (surface.texture == INVALID_ID) {
+		return INVALID_ID;
+	}
+
+	surface.uv_address[0] = uint32_t(attributes.uv_address);
+	surface.uv_address[1] = uint32_t(attributes.uv_address >> 32);
+	surface.index_address[0] = uint32_t(attributes.index_address);
+	surface.index_address[1] = uint32_t(attributes.index_address >> 32);
+	surface.uv_stride = attributes.uv_stride / sizeof(uint32_t);
+	surface.flags = (attributes.uv_compressed ? FLAG_UV_16_BIT : 0) | (attributes.index_address != 0 ? FLAG_INDEXED : 0) | (attributes.index_16_bit ? FLAG_INDEX_16_BIT : 0);
+	surface.alpha_min = float(values[2]) / alpha;
+
+	const Vector3 uv1_scale = values[3];
+	const Vector3 uv1_offset = values[4];
+	Vector2 scale = Vector2(uv1_scale.x, uv1_scale.y);
+	Vector2 offset = Vector2(uv1_offset.x, uv1_offset.y);
+	if (attributes.uv_scale != Vector2()) {
+		// The same as (uv - 0.5) * uv_scale before the scale and offset of the material.
+		scale *= attributes.uv_scale;
+		offset -= scale * 0.5;
+	}
+	surface.uv_scale[0] = scale.x;
+	surface.uv_scale[1] = scale.y;
+	surface.uv_offset[0] = offset.x;
+	surface.uv_offset[1] = offset.y;
+
+	surfaces.push_back(surface);
+	return surfaces.size() - 1;
+}
+
+String RaytracingMaterials::get_shader_defines() const {
+	return supported ? vformat("\n#define RAYTRACING_ALPHA_MAX_TEXTURES %d\n", MAX_TEXTURES) : String();
+}
+
+void RaytracingMaterials::begin() {
+	update_count++;
+	surfaces.clear();
+	surface_ids.clear();
+}
+
+uint32_t RaytracingMaterials::surface_get_id(void *p_surface, RID p_material, const MaterialStorage::ShaderData *p_shader) {
+	if (!supported) {
+		return INVALID_ID;
+	}
+
+	SurfaceKey key;
+	key.surface = p_surface;
+	key.material = p_material;
+	HashMap<SurfaceKey, uint32_t>::Iterator E = surface_ids.find(key);
+	if (E) {
+		return E->value;
+	}
+
+	const uint32_t id = _surface_create(p_surface, p_material, p_shader);
+	surface_ids.insert(key, id);
+	return id;
+}
+
+void RaytracingMaterials::end() {
+	if (surfaces.is_empty()) {
+		return;
+	}
+
+	if (surface_buffer.is_null() || surfaces.size() > surface_buffer_capacity) {
+		if (surface_buffer.is_valid()) {
+			// This frees the uniform set too.
+			RD::get_singleton()->free_rid(surface_buffer);
+		}
+		surface_buffer_capacity = MAX(64u, Math::next_power_of_2(uint32_t(surfaces.size())));
+		surface_buffer = RD::get_singleton()->storage_buffer_create(surface_buffer_capacity * sizeof(AlphaSurface));
+	}
+	RD::get_singleton()->buffer_update(surface_buffer, 0, surfaces.size() * sizeof(AlphaSurface), surfaces.ptr());
+}
+
+RID RaytracingMaterials::get_uniform_set(RID p_shader) {
+	ERR_FAIL_COND_V(surfaces.is_empty(), RID());
+
+	// The uniform set is freed along with any of its textures.
+	const bool valid = uniform_set.is_valid() && RD::get_singleton()->uniform_set_is_valid(uniform_set);
+	if (valid && !uniform_set_dirty) {
+		return uniform_set;
+	}
+	if (valid) {
+		RD::get_singleton()->free_rid(uniform_set);
+	}
+
+	const RID white = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+
+	RD::Uniform u_surfaces(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, surface_buffer);
+	RD::Uniform u_sampler(RD::UNIFORM_TYPE_SAMPLER, 1, sampler);
+	RD::Uniform u_textures;
+	u_textures.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+	u_textures.binding = 2;
+	for (uint32_t i = 0; i < MAX_TEXTURES; i++) {
+		RID texture = white;
+		if (i < texture_slots.size()) {
+			if (RD::get_singleton()->texture_is_valid(texture_slots[i].texture)) {
+				texture = texture_slots[i].texture;
+			} else {
+				// Leave the slot for another texture.
+				texture_slot_ids.erase(texture_slots[i].texture);
+				texture_slots[i] = TextureSlot();
+			}
+		}
+		u_textures.append_id(texture);
+	}
+
+	uniform_set = RD::get_singleton()->uniform_set_create(Vector<RD::Uniform>({ u_surfaces, u_sampler, u_textures }), p_shader, UNIFORM_SET);
+	uniform_set_dirty = false;
+	return uniform_set;
+}
+
+RaytracingMaterials::RaytracingMaterials() {
+	RenderingDevice *rd = RD::get_singleton();
+	// Leave some textures for the shader itself.
+	const uint64_t textures_needed = MAX_TEXTURES + 16;
+	supported = rd->has_feature(RD::SUPPORTS_BUFFER_DEVICE_ADDRESS) && rd->limit_get(RD::LIMIT_MAX_TEXTURES_PER_UNIFORM_SET) >= textures_needed && rd->limit_get(RD::LIMIT_MAX_TEXTURES_PER_SHADER_STAGE) >= textures_needed;
+
+	if (supported) {
+		RD::SamplerState sampler_state;
+		sampler_state.mag_filter = RD::SAMPLER_FILTER_LINEAR;
+		sampler_state.min_filter = RD::SAMPLER_FILTER_LINEAR;
+		sampler_state.repeat_u = RD::SAMPLER_REPEAT_MODE_REPEAT;
+		sampler_state.repeat_v = RD::SAMPLER_REPEAT_MODE_REPEAT;
+		sampler = rd->sampler_create(sampler_state);
+	}
+}
+
+RaytracingMaterials::~RaytracingMaterials() {
+	if (uniform_set.is_valid() && RD::get_singleton()->uniform_set_is_valid(uniform_set)) {
+		RD::get_singleton()->free_rid(uniform_set);
+	}
+	if (surface_buffer.is_valid()) {
+		RD::get_singleton()->free_rid(surface_buffer);
+	}
+	if (sampler.is_valid()) {
+		RD::get_singleton()->free_rid(sampler);
+	}
+}

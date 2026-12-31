@@ -33,6 +33,7 @@
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/effects/raytraced_ao.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/raytraced_ao_filter.glsl.gen.h"
+#include "servers/rendering/renderer_rd/storage_rd/raytracing_materials.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 
 #define RB_SCOPE_RAYTRACED_AO SNAME("raytraced_ao")
@@ -64,6 +65,12 @@ public:
 	};
 
 private:
+	enum TraceMode {
+		TRACE_MODE_OPAQUE,
+		TRACE_MODE_ALPHA, // Some surfaces have holes cut by their material.
+		TRACE_MODE_MAX,
+	};
+
 	enum FilterMode {
 		FILTER_MODE_INTERMEDIATE,
 		FILTER_MODE_FINAL,
@@ -98,7 +105,7 @@ private:
 
 	RaytracedAoShaderRD trace_shader;
 	RID trace_shader_version;
-	PipelineDeferredRD trace_pipeline;
+	PipelineDeferredRD trace_pipelines[TRACE_MODE_MAX];
 	RID trace_params_buffer;
 
 	RaytracedAoFilterShaderRD filter_shader;
@@ -108,12 +115,12 @@ private:
 	RID nearest_sampler;
 
 public:
-	RaytracedAO();
+	RaytracedAO(const RaytracingMaterials &p_materials);
 	~RaytracedAO();
 
 	// Writes the ambient occlusion of the view to p_dest, which is read by the scene shader.
 	// p_projection and p_cam_transform are those that the depth buffer was drawn with.
-	void process(Ref<RenderSceneBuffersRD> p_render_buffers, History &r_history, RID p_tlas, RID p_depth, RID p_normal_roughness, RID p_dest, const Projection &p_projection, const Transform3D &p_cam_transform, const Settings &p_settings);
+	void process(Ref<RenderSceneBuffersRD> p_render_buffers, History &r_history, RID p_tlas, RaytracingMaterials &p_materials, RID p_depth, RID p_normal_roughness, RID p_dest, const Projection &p_projection, const Transform3D &p_cam_transform, const Settings &p_settings);
 };
 
 } // namespace RendererRD
