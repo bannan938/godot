@@ -1593,7 +1593,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, AORend
 		gtao.base_push_constant.quality = MAX(0, ssao_quality - 1);
 		gtao.base_push_constant.size_multiplier = ssao_half_size ? 4 : 2;
 		gtao.base_push_constant.thickness_heuristic = 0.5f;
-		gtao.base_push_constant.fov_scale = p_projection.columns[0][0] * p_gtao_buffers.buffer_height;
+		gtao.base_push_constant.fov_scale = p_projection.columns[1][1] * p_gtao_buffers.buffer_height * 0.5;
 
 		// We are using our uniform cache so our uniform sets are automatically freed when our textures are freed.
 		// It also ensures that we're reusing the right cached entry in a multiview situation without us having to

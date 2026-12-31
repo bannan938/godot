@@ -317,7 +317,7 @@ void generate_GTAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 
 	viewspace_radius *= too_close_limit;
 
-	// Multiply the radius by projection[0][0] to make it FOV-independent, same as HBAO
+	// The size of the radius in pixels at this depth.
 	float screenspace_radius = clamp(viewspace_radius * params.fov_scale / (params.is_orthogonal ? 1.0 : pix_center_pos.z), float(number_of_taps), GTAO_MAX_SCREEN_RADIUS);
 
 	// Adjust radius near screen borders to reduce artifacts
