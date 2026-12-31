@@ -716,35 +716,20 @@ private:
 
 		//should eventually be replaced by radix
 
-		// The keys are copied next to each other for sorting, as reading them through the pointers causes many cache misses.
-		struct KeyedElement {
-			uint64_t sort_key1;
-			uint64_t sort_key2;
-			GeometryInstanceSurfaceDataCache *surface;
-
-			_FORCE_INLINE_ bool operator<(const KeyedElement &p_other) const {
-				return (sort_key2 == p_other.sort_key2) ? (sort_key1 < p_other.sort_key1) : (sort_key2 < p_other.sort_key2);
+		struct SortByKey {
+			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurfaceDataCache *A, const GeometryInstanceSurfaceDataCache *B) const {
+				return (A->sort.sort_key2 == B->sort.sort_key2) ? (A->sort.sort_key1 < B->sort.sort_key1) : (A->sort.sort_key2 < B->sort.sort_key2);
 			}
 		};
-		LocalVector<KeyedElement> keyed_elements;
 
 		void sort_by_key() {
-			sort_by_key_range(0, elements.size());
+			SortArray<GeometryInstanceSurfaceDataCache *, SortByKey> sorter;
+			sorter.sort(elements.ptr(), elements.size());
 		}
 
 		void sort_by_key_range(uint32_t p_from, uint32_t p_size) {
-			keyed_elements.resize(p_size);
-			for (uint32_t i = 0; i < p_size; i++) {
-				GeometryInstanceSurfaceDataCache *surface = elements[p_from + i];
-				keyed_elements[i] = { surface->sort.sort_key1, surface->sort.sort_key2, surface };
-			}
-
-			SortArray<KeyedElement> sorter;
-			sorter.sort(keyed_elements.ptr(), p_size);
-
-			for (uint32_t i = 0; i < p_size; i++) {
-				elements[p_from + i] = keyed_elements[i].surface;
-			}
+			SortArray<GeometryInstanceSurfaceDataCache *, SortByKey> sorter;
+			sorter.sort(elements.ptr() + p_from, p_size);
 		}
 
 		struct SortByDepth {
