@@ -313,7 +313,7 @@ void generate_GTAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 	float viewspace_radius = params.radius;
 
 	// when too close, on-screen sampling disk will grow beyond screen size; limit this to avoid closeup temporal artifacts
-	const float too_close_limit = clamp(length(pix_center_pos) * params.inv_radius_near_limit, 0.0, 1.0) * 0.8 + 0.2;
+	const float too_close_limit = params.is_orthogonal ? 1.0 : clamp(length(pix_center_pos) * params.inv_radius_near_limit, 0.0, 1.0) * 0.8 + 0.2;
 
 	viewspace_radius *= too_close_limit;
 
