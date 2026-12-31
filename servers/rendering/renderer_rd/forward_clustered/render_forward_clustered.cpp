@@ -188,11 +188,17 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		render_buffers->clear_context(RB_SCOPE_GTAO);
 		render_buffers->clear_context(RB_SCOPE_SSR);
 		render_buffers->clear_context(RB_SCOPE_SSCS);
+		render_buffers->clear_context(RB_SCOPE_RAYTRACED_AO);
 	}
 
 	if (cluster_builder) {
 		memdelete(cluster_builder);
 		cluster_builder = nullptr;
+	}
+
+	if (raytracing.tlas.is_valid()) {
+		RD::get_singleton()->free_rid(raytracing.tlas);
+		raytracing = RaytracingData();
 	}
 
 	// With dynamic scaling, the upscaler keeps its context and with it its history, as long as the context still fits.
@@ -1658,6 +1664,116 @@ void RenderForwardClustered::_process_ssao(Ref<RenderSceneBuffersRD> p_render_bu
 	}
 }
 
+/* Hardware raytracing */
+
+bool RenderForwardClustered::_raytraced_ao_is_used(const Ref<RenderSceneBuffersRD> &p_render_buffers, RID p_environment) const {
+	if (raytraced_ao == nullptr || !raytraced_ao_enabled || p_render_buffers.is_null() || p_environment.is_null()) {
+		return false;
+	}
+	// One acceleration structure and one history are kept for each viewport, so stereo rendering uses SSAO.
+	return p_render_buffers->get_view_count() == 1 && environment_get_ssao_enabled(p_environment);
+}
+
+float RenderForwardClustered::raytracing_get_range(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment) {
+	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
+	if (!_raytraced_ao_is_used(rb, p_environment)) {
+		return 0.0;
+	}
+	return MAX(environment_get_ssao_radius(p_environment), 0.01);
+}
+
+void RenderForwardClustered::raytracing_set_instances(const PagedArray<RenderGeometryInstance *> *p_instances) {
+	raytracing_instances = p_instances;
+}
+
+bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForwardClustered> p_rb_data) {
+	if (raytracing_instances == nullptr || p_rb_data.is_null()) {
+		return false;
+	}
+
+	RENDER_TIMESTAMP("Update Raytracing Scene");
+
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+
+	raytracing_tlas_instances.clear();
+
+	for (uint32_t i = 0; i < (uint32_t)raytracing_instances->size(); i++) {
+		const GeometryInstanceForwardClustered *inst = static_cast<const GeometryInstanceForwardClustered *>((*raytracing_instances)[i]);
+		if (inst->data->base_type != RSE::INSTANCE_MESH) {
+			continue;
+		}
+
+		for (const GeometryInstanceSurfaceDataCache *surf = inst->surface_caches; surf != nullptr; surf = surf->next) {
+			if (!(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE) || surf->primitive != RSE::PRIMITIVE_TRIANGLES) {
+				continue;
+			}
+			// Surfaces with holes cut by the material, and surfaces that the material moves, don't match their acceleration structure.
+			const SceneShaderForwardClustered::ShaderData *shader = surf->shader;
+			if (shader->uses_alpha_clip || shader->uses_discard || shader->uses_vertex || shader->uses_position || shader->writes_modelview_or_projection || shader->uses_point_size) {
+				continue;
+			}
+
+			RD::AccelerationStructureInstance tlas_instance;
+			tlas_instance.transform = inst->transform;
+			if (inst->mesh_instance.is_valid() && mesh_storage->mesh_instance_surface_is_deformed(inst->mesh_instance, surf->surface_index)) {
+				tlas_instance.blas = mesh_storage->mesh_instance_surface_get_raytracing_blas(inst->mesh_instance, surf->surface_index);
+			} else {
+				tlas_instance.blas = mesh_storage->mesh_surface_get_raytracing_blas(surf->surface);
+				if (mesh_storage->mesh_surface_get_format(surf->surface) & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
+					// Compressed positions are stored relative to the AABB of the surface.
+					const AABB aabb = mesh_storage->mesh_surface_get_aabb(surf->surface);
+					tlas_instance.transform.translate_local(aabb.position);
+					tlas_instance.transform.basis.scale_local(aabb.size);
+				}
+			}
+			if (tlas_instance.blas.is_null()) {
+				// Not built yet, or of a kind that can't be built.
+				continue;
+			}
+
+			tlas_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT | RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT;
+			raytracing_tlas_instances.push_back(tlas_instance);
+		}
+	}
+
+	// Build what was asked for above. Those surfaces are in the scene from the next frame on.
+	mesh_storage->raytracing_update();
+
+	RenderBufferDataForwardClustered::RaytracingData &raytracing = p_rb_data->raytracing;
+	if (raytracing.tlas.is_null() || raytracing_tlas_instances.size() > raytracing.tlas_max_instances) {
+		if (raytracing.tlas.is_valid()) {
+			RD::get_singleton()->free_rid(raytracing.tlas);
+		}
+		raytracing.tlas_max_instances = MAX(1024u, Math::next_power_of_2(uint32_t(raytracing_tlas_instances.size())));
+		raytracing.tlas = RD::get_singleton()->tlas_create(raytracing.tlas_max_instances, RD::ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT);
+		if (raytracing.tlas.is_null()) {
+			raytracing.tlas_max_instances = 0;
+			return false;
+		}
+	}
+
+	return RD::get_singleton()->tlas_build(raytracing.tlas, raytracing_tlas_instances) == OK;
+}
+
+void RenderForwardClustered::_process_raytraced_ao(Ref<RenderSceneBuffersRD> p_render_buffers, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_environment, RID p_normal_buffer, const RenderSceneDataRD *p_scene_data) {
+	RENDER_TIMESTAMP("Process Raytraced AO");
+
+	// The same texture that SSAO writes, so that the scene shader doesn't need to know the difference.
+	if (!p_render_buffers->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
+		p_render_buffers->create_texture(RB_SCOPE_SSAO, RB_FINAL, RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1);
+	}
+
+	RendererRD::RaytracedAO::Settings settings;
+	settings.radius = environment_get_ssao_radius(p_environment);
+	// Traced rays find more occlusion than SSAO does. With the default intensity and power of the environment
+	// the traced result is used as it is, which is about as dark as SSAO is with those values.
+	settings.intensity = environment_get_ssao_intensity(p_environment) / 2.0;
+	settings.power = environment_get_ssao_power(p_environment) / 1.5;
+	settings.ray_count = raytraced_ao_rays;
+
+	raytraced_ao->process(p_render_buffers, p_rb_data->raytracing.ao_history, p_rb_data->raytracing.tlas, p_render_buffers->get_depth_texture(0), p_normal_buffer, p_render_buffers->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), p_scene_data->cam_projection, p_scene_data->cam_transform, settings);
+}
+
 void RenderForwardClustered::_process_ssil(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, const Transform3D &p_transform) {
 	ERR_FAIL_NULL(ss_effects);
 	ERR_FAIL_COND(p_render_buffers.is_null());
@@ -1881,14 +1997,20 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			ss_effects->allocate_last_frame_buffer(rb, p_use_ssil, p_use_ssr);
 		}
 
-		if (p_use_ssao || p_use_ssil) {
+		// Raytraced ambient occlusion takes the place of SSAO. It falls back to SSAO if the acceleration structure can't be made.
+		const bool use_raytraced_ao = p_use_ssao && _raytraced_ao_is_used(rb, p_render_data->environment) && _raytracing_update_tlas(rb_data);
+		if (use_raytraced_ao) {
+			_process_raytraced_ao(rb, rb_data, p_render_data->environment, p_normal_roughness_slices[0], p_render_data->scene_data);
+		}
+
+		if ((p_use_ssao && !use_raytraced_ao) || p_use_ssil) {
 			RENDER_TIMESTAMP("Prepare Depth for SSAO/SSIL");
 			// Convert our depth buffer data to linear data in
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 				ss_effects->downsample_depth(rb, v, p_render_data->scene_data->view_projection[v]);
 			}
 
-			if (p_use_ssao) {
+			if (p_use_ssao && !use_raytraced_ao) {
 				_process_ssao(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection);
 			}
 
@@ -4403,8 +4525,10 @@ void RenderForwardClustered::environment_set_ssao_quality(RSE::EnvironmentSSAOQu
 
 void RenderForwardClustered::environment_set_ssao_type(RSE::EnvironmentSSAOType p_type) {
 	ERR_FAIL_NULL(ss_effects);
-	ERR_FAIL_COND(p_type < RSE::ENV_SSAO_TYPE_ASSAO || p_type > RSE::ENV_SSAO_TYPE_GTAO);
-	ss_effects->ssao_set_type(p_type);
+	ERR_FAIL_COND(p_type < RSE::ENV_SSAO_TYPE_ASSAO || p_type > RSE::ENV_SSAO_TYPE_RAYTRACED);
+	raytraced_ao_enabled = p_type == RSE::ENV_SSAO_TYPE_RAYTRACED;
+	// Where rays can't be traced, raytraced ambient occlusion falls back to GTAO.
+	ss_effects->ssao_set_type(raytraced_ao_enabled ? RSE::ENV_SSAO_TYPE_GTAO : p_type);
 }
 
 void RenderForwardClustered::environment_set_ssil_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) {
@@ -5720,12 +5844,23 @@ RenderForwardClustered::RenderForwardClustered() {
 #endif
 	ss_effects = memnew(RendererRD::SSEffects);
 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
+	if (RendererRD::MeshStorage::get_singleton()->raytracing_is_enabled()) {
+		// Created at startup, so that its pipelines are not compiled in the first frame that uses them.
+		raytraced_ao = memnew(RendererRD::RaytracedAO);
+		raytraced_ao_enabled = int(GLOBAL_GET("rendering/environment/ssao/type")) == RSE::ENV_SSAO_TYPE_RAYTRACED;
+		raytraced_ao_rays = CLAMP(int(GLOBAL_GET("rendering/environment/ssao/raytraced_rays")), 1, 8);
+	}
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	mfx_temporal_effect = memnew(RendererRD::MFXTemporalEffect);
 #endif
 }
 
 RenderForwardClustered::~RenderForwardClustered() {
+	if (raytraced_ao != nullptr) {
+		memdelete(raytraced_ao);
+		raytraced_ao = nullptr;
+	}
+
 	if (ss_effects != nullptr) {
 		memdelete(ss_effects);
 		ss_effects = nullptr;

@@ -3354,6 +3354,15 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 				}
 			}
 
+			if (cull_data.cull->raytracing_enabled) {
+				// Geometry for hardware raytracing. Occlusion culling is left out on purpose: what the camera can't see can still be hit by a ray.
+				uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+				if (base_type == RSE::INSTANCE_MESH && LAYER_CHECK && IN_FRUSTUM(cull_data.cull->raytracing_frustum) && VIS_CHECK) {
+					cull_result.raytracing_geometry_instances.push_back(idata.instance_geometry);
+					mesh_visible = true;
+				}
+			}
+
 			{
 				// Directional Shadow culling
 				uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
@@ -3477,6 +3486,19 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	Vector<Plane> planes = p_camera_data->main_projection.get_projection_planes(p_camera_data->main_transform);
 	cull.frustum = Frustum(planes);
+
+	cull.raytracing_enabled = false;
+	if (p_reflection_probe.is_null()) {
+		const float raytracing_range = scene_render->raytracing_get_range(p_render_buffers, p_environment);
+		if (raytracing_range > 0.0) {
+			Vector<Plane> raytracing_planes = planes;
+			for (Plane &plane : raytracing_planes) {
+				plane.d += raytracing_range;
+			}
+			cull.raytracing_frustum = Frustum(raytracing_planes);
+			cull.raytracing_enabled = true;
+		}
+	}
 
 	Vector<RID> directional_lights;
 	// directional lights
@@ -3851,6 +3873,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	}
 
 	RENDER_TIMESTAMP("Render 3D Scene");
+	scene_render->raytracing_set_instances(cull.raytracing_enabled ? &scene_cull_result.raytracing_geometry_instances : nullptr);
 	scene_render->render_scene(p_render_buffers, p_camera_data, prev_camera_data, scene_cull_result.geometry_instances, scene_cull_result.light_instances, scene_cull_result.reflections, scene_cull_result.voxel_gi_instances, scene_cull_result.decals, scene_cull_result.lightmaps, scene_cull_result.fog_volumes, p_environment, camera_attributes, p_compositor, p_shadow_atlas, occluders_tex, p_reflection_probe.is_valid() ? RID() : scenario->reflection_atlas, p_reflection_probe, p_reflection_probe_pass, p_screen_mesh_lod_threshold, render_shadow_data, max_shadows_used, render_sdfgi_data, cull.sdfgi.region_count, p_window_output_max_value, &sdfgi_update_data, r_render_info);
 
 	if (p_viewport.is_valid()) {

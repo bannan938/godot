@@ -350,6 +350,13 @@ public:
 
 	virtual void sdfgi_set_debug_probe_select(const Vector3 &p_position, const Vector3 &p_dir) = 0;
 
+	/* Hardware raytracing */
+
+	// The distance that rays can reach from a visible surface in the next frame of these render buffers, or 0 if no rays are traced.
+	virtual float raytracing_get_range(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment) { return 0.0; }
+	// The mesh instances that rays of the next render_scene() call can hit, or nullptr.
+	virtual void raytracing_set_instances(const PagedArray<RenderGeometryInstance *> *p_instances) {}
+
 	virtual void decals_set_filter(RSE::DecalFilter p_filter) = 0;
 	virtual void light_projectors_set_filter(RSE::LightProjectorFilter p_filter) = 0;
 	virtual void lightmaps_set_bicubic_filter(bool p_enable) = 0;

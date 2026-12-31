@@ -178,7 +178,8 @@ SSEffects::SSEffects() {
 
 	// Initialize Screen Space Ambient Occlusion (SSAO)
 	ssao_set_quality(RSE::EnvironmentSSAOQuality(int(GLOBAL_GET("rendering/environment/ssao/quality"))), GLOBAL_GET("rendering/environment/ssao/half_size"), GLOBAL_GET("rendering/environment/ssao/adaptive_target"), GLOBAL_GET("rendering/environment/ssao/blur_passes"), GLOBAL_GET("rendering/environment/ssao/fadeout_from"), GLOBAL_GET("rendering/environment/ssao/fadeout_to"));
-	ssao_set_type(RSE::EnvironmentSSAOType(int(GLOBAL_GET("rendering/environment/ssao/type"))));
+	// The renderer sets the type again. This only makes sure that it is a screen-space one.
+	ssao_set_type(int(GLOBAL_GET("rendering/environment/ssao/type")) == RSE::ENV_SSAO_TYPE_ASSAO ? RSE::ENV_SSAO_TYPE_ASSAO : RSE::ENV_SSAO_TYPE_GTAO);
 
 	{
 		RD::SamplerState sampler;

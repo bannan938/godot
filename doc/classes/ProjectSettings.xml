@@ -3009,10 +3009,15 @@
 			Sets the quality of the screen-space ambient occlusion effect. Higher values take more samples and so will result in better quality, at the cost of performance. Setting to [code]Ultra[/code] will use the [member rendering/environment/ssao/adaptive_target] setting.
 		</member>
 		<member name="rendering/environment/ssao/type" type="int" setter="" getter="" default="0">
-			The method used for screen-space ambient occlusion.
+			The method used for ambient occlusion where [member Environment.ssao_enabled] is on.
 			[b]ASSAO[/b] is the method of earlier versions, and the picture is unchanged with it.
 			[b]GTAO[/b] (ground-truth ambient occlusion) follows the shape of the scene more closely and darkens contact areas more evenly, at a higher cost. It is noisier in a single frame and looks best together with TAA or another temporal method. With GTAO, [member rendering/environment/ssao/adaptive_target] has no effect, and the same [member Environment.ssao_intensity] gives a different strength than with ASSAO.
-			[b]Note:[/b] Only supported in the Forward+ rendering method.
+			[b]Raytraced[/b] traces rays against the meshes of the scene with hardware raytracing, so it is not limited to what is on screen. It uses [member Environment.ssao_radius], [member Environment.ssao_intensity] and [member Environment.ssao_power], and [member rendering/environment/ssao/raytraced_rays]. It needs [member rendering/raytracing/enabled] and a graphics card that supports ray queries. Otherwise, and in viewports with more than one view (XR), GTAO is used. Only opaque [MeshInstance3D] geometry occludes. Materials with alpha scissor or [code]discard[/code], materials that move vertices in the shader, [MultiMeshInstance3D], particles and CSG do not.
+			[b]Note:[/b] Only supported in the Forward+ rendering method. To change it at run-time, call [method RenderingServer.environment_set_ssao_type].
+		</member>
+		<member name="rendering/environment/ssao/raytraced_rays" type="int" setter="" getter="" default="2">
+			The number of rays that each pixel traces in every frame if [member rendering/environment/ssao/type] is [b]Raytraced[/b]. The results of several frames are combined, so low values are enough. Higher values give less noise on moving objects and after fast camera movement, at the cost of performance.
+			[b]Note:[/b] This property is only read when the project starts.
 		</member>
 		<member name="rendering/environment/ssil/adaptive_target" type="float" setter="" getter="" default="0.5">
 			Quality target to use when [member rendering/environment/ssil/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance. When using the adaptive target, the performance cost scales with the complexity of the scene.
@@ -3330,6 +3335,15 @@
 			If [code]true[/code], [OccluderInstance3D] nodes will be usable for occlusion culling in 3D in the root viewport. In custom viewports, [member Viewport.use_occlusion_culling] must be set to [code]true[/code] instead.
 			[b]Note:[/b] Enabling occlusion culling has a cost on the CPU. Only enable occlusion culling if you actually plan to use it. Large open scenes with few or no objects blocking the view will generally not benefit much from occlusion culling. Large open scenes generally benefit more from mesh LOD and visibility ranges ([member GeometryInstance3D.visibility_range_begin] and [member GeometryInstance3D.visibility_range_end]) compared to occlusion culling.
 			[b]Note:[/b] Due to memory constraints, occlusion culling is not supported by default in Web export templates. It can be enabled by compiling custom Web export templates with [code]module_raycast_enabled=yes[/code].
+		</member>
+		<member name="rendering/raytracing/enabled" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], meshes are prepared for hardware raytracing: their vertex and index buffers can be used to build acceleration structures, which effects such as the raytraced [member rendering/environment/ssao/type] need. Acceleration structures are only built for meshes that such an effect uses, and they use additional video memory.
+			This has no effect if the graphics card or the rendering driver doesn't support ray queries.
+			[b]Note:[/b] Only supported by the Forward+ renderer with the Vulkan rendering driver.
+		</member>
+		<member name="rendering/raytracing/max_triangles_built_per_frame" type="int" setter="" getter="" default="200000">
+			The number of triangles for which acceleration structures are built in one frame, if [member rendering/raytracing/enabled] is on. The acceleration structure of a mesh is built when the mesh is first needed for raytracing, and the mesh is left out of raytracing until then. Lower values spread the work over more frames, which avoids stutter when many new meshes come into view. A mesh that is larger than this value is still built in a single frame.
+			Meshes that are deformed by a skeleton or by blend shapes are not counted. They are built when they are first needed, and updated in every frame in which they change.
 		</member>
 		<member name="rendering/reflections/reflection_atlas/reflection_count" type="int" setter="" getter="" default="64">
 			Number of cubemaps to store in the reflection atlas. The number of [ReflectionProbe]s in a scene will be limited by this amount. A higher number requires more VRAM.

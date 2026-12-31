@@ -709,6 +709,7 @@ enum EnvironmentSSAOQuality {
 enum EnvironmentSSAOType {
 	ENV_SSAO_TYPE_ASSAO,
 	ENV_SSAO_TYPE_GTAO,
+	ENV_SSAO_TYPE_RAYTRACED,
 };
 
 enum EnvironmentSSILQuality {

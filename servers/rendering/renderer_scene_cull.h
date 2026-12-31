@@ -889,6 +889,7 @@ public:
 
 	struct InstanceCullResult {
 		PagedArray<RenderGeometryInstance *> geometry_instances;
+		PagedArray<RenderGeometryInstance *> raytracing_geometry_instances;
 		PagedArray<Instance *> lights;
 		PagedArray<RID> light_instances;
 		PagedArray<RID> lightmaps;
@@ -907,6 +908,7 @@ public:
 
 		void clear() {
 			geometry_instances.clear();
+			raytracing_geometry_instances.clear();
 			lights.clear();
 			light_instances.clear();
 			lightmaps.clear();
@@ -932,6 +934,7 @@ public:
 
 		void reset() {
 			geometry_instances.reset();
+			raytracing_geometry_instances.reset();
 			lights.reset();
 			light_instances.reset();
 			lightmaps.reset();
@@ -957,6 +960,7 @@ public:
 
 		void append_from(InstanceCullResult &p_cull_result) {
 			geometry_instances.merge_unordered(p_cull_result.geometry_instances);
+			raytracing_geometry_instances.merge_unordered(p_cull_result.raytracing_geometry_instances);
 			lights.merge_unordered(p_cull_result.lights);
 			light_instances.merge_unordered(p_cull_result.light_instances);
 			lightmaps.merge_unordered(p_cull_result.lightmaps);
@@ -983,6 +987,7 @@ public:
 
 		void init(PagedArrayPool<RID> *p_rid_pool, PagedArrayPool<RenderGeometryInstance *> *p_geometry_instance_pool, PagedArrayPool<Instance *> *p_instance_pool) {
 			geometry_instances.set_page_pool(p_geometry_instance_pool);
+			raytracing_geometry_instances.set_page_pool(p_geometry_instance_pool);
 			light_instances.set_page_pool(p_rid_pool);
 			lights.set_page_pool(p_instance_pool);
 			lightmaps.set_page_pool(p_rid_pool);
@@ -1138,6 +1143,10 @@ public:
 		SpinLock lock;
 
 		Frustum frustum;
+
+		// Hardware raytracing: the camera frustum, enlarged by the distance that rays can reach.
+		bool raytracing_enabled = false;
+		Frustum raytracing_frustum;
 	} cull;
 
 	static bool _directional_shadow_cascade_covers(const Cull::Shadow::Cascade &p_cascade, const Basis &p_light_basis, real_t p_texture_size, const Vector3 *p_endpoints);
