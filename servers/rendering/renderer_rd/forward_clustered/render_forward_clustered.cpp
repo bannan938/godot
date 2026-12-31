@@ -53,6 +53,8 @@ using namespace RendererSceneRenderImplementation;
 #define PRELOAD_PIPELINES_ON_SURFACE_CACHE_CONSTRUCTION 1
 
 #define FADE_ALPHA_PASS_THRESHOLD 0.999
+// Surfaces with depth pre-pass alpha cast shadows where their alpha is at least this.
+#define SHADOW_OPAQUE_PREPASS_THRESHOLD 0.1f
 
 void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_specular() {
 	ERR_FAIL_NULL(render_buffers);
@@ -1742,7 +1744,20 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 			}
 
 			for (const GeometryInstanceSurfaceDataCache *surf = inst->surface_caches; surf != nullptr; surf = surf->next) {
-				if (!(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE) || surf->primitive != RSE::PRIMITIVE_TRIANGLES) {
+				if (surf->primitive != RSE::PRIMITIVE_TRIANGLES) {
+					continue;
+				}
+				// A surface that is drawn with the transparent ones is not in the depth buffer that the rays start from,
+				// so it is not there for rays from visible surfaces either. Some of them cast shadows.
+				const bool in_opaque_pass = surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE;
+				uint32_t surface_mask = instance_mask;
+				if (!in_opaque_pass) {
+					surface_mask &= ~RAYTRACING_INSTANCE_MASK_VISIBLE;
+				}
+				if (!(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW)) {
+					surface_mask &= ~RAYTRACING_INSTANCE_MASK_SHADOW_CASTER;
+				}
+				if (surface_mask == 0) {
 					continue;
 				}
 				// Surfaces with holes made by code, and surfaces that the material moves, don't match their acceleration structure.
@@ -1771,11 +1786,13 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 					continue;
 				}
 
-				tlas_instance.mask = uint8_t(instance_mask);
+				tlas_instance.mask = uint8_t(surface_mask);
 				tlas_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
-				if (shader->uses_alpha_clip) {
+				// Depth pre-pass alpha cuts holes into the shadow of a surface that is drawn with the transparent ones.
+				const float prepass_alpha_min = (!in_opaque_pass && shader->uses_depth_prepass_alpha) ? SHADOW_OPAQUE_PREPASS_THRESHOLD : 0.0f;
+				if (shader->uses_alpha_clip || prepass_alpha_min > 0.0f) {
 					// The shader that traces the rays looks up where the surface has holes.
-					tlas_instance.id = raytracing_materials->surface_get_id(surf->surface, surf->material, shader);
+					tlas_instance.id = raytracing_materials->surface_get_id(surf->surface, surf->material, shader, shader->uses_alpha_clip, prepass_alpha_min);
 					if (tlas_instance.id == RendererRD::RaytracingMaterials::INVALID_ID) {
 						continue;
 					}
@@ -3435,7 +3452,7 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 	scene_data.z_near = 0.0;
 	scene_data.lod_distance_multiplier = p_lod_distance_multiplier;
 	scene_data.dual_paraboloid_side = p_use_dp_flip ? -1 : 1;
-	scene_data.opaque_prepass_threshold = 0.1f;
+	scene_data.opaque_prepass_threshold = SHADOW_OPAQUE_PREPASS_THRESHOLD;
 	scene_data.time = time;
 	scene_data.time_step = time_step;
 	scene_data.main_cam_transform = p_main_cam_transform;

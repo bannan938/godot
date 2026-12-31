@@ -71,9 +71,11 @@ void RaytracingMaterials::_material_update(MaterialStorage::MaterialData *p_mate
 	alpha = MaterialStorage::MaterialData::RaytracingAlpha();
 	alpha.dirty = false;
 
-	const StringName names[5] = { SNAME("texture_albedo"), SNAME("albedo"), SNAME("alpha_scissor_threshold"), SNAME("uv1_scale"), SNAME("uv1_offset") };
+	// The threshold comes last, as only materials with alpha scissor have it.
+	const StringName names[5] = { SNAME("texture_albedo"), SNAME("albedo"), SNAME("uv1_scale"), SNAME("uv1_offset"), SNAME("alpha_scissor_threshold") };
+	const bool has_scissor = p_shader->uniforms.has(names[4]);
 	Variant values[5];
-	for (int i = 0; i < 5; i++) {
+	for (int i = 0; i < (has_scissor ? 5 : 4); i++) {
 		// The names are those of BaseMaterial3D. A shader without them cuts its holes in a way that isn't known here.
 		if (!p_shader->uniforms.has(names[i])) {
 			return;
@@ -95,9 +97,11 @@ void RaytracingMaterials::_material_update(MaterialStorage::MaterialData *p_mate
 
 	alpha.supported = true;
 	alpha.clamp = p_shader->uniforms[names[0]].repeat == ShaderLanguage::REPEAT_DISABLE;
-	alpha.alpha_min = float(values[2]) / albedo_alpha;
-	const Vector3 uv1_scale = values[3];
-	const Vector3 uv1_offset = values[4];
+	alpha.albedo_alpha = albedo_alpha;
+	alpha.has_scissor = has_scissor;
+	alpha.scissor_threshold = has_scissor ? float(values[4]) : 0.0f;
+	const Vector3 uv1_scale = values[2];
+	const Vector3 uv1_offset = values[3];
 	alpha.uv_scale = Vector2(uv1_scale.x, uv1_scale.y);
 	alpha.uv_offset = Vector2(uv1_offset.x, uv1_offset.y);
 	if (values[0].get_type() == Variant::RID) {
@@ -114,7 +118,7 @@ void RaytracingMaterials::begin() {
 	surfaces.clear();
 }
 
-uint32_t RaytracingMaterials::surface_get_id(void *p_surface, MaterialStorage::MaterialData *p_material, const MaterialStorage::ShaderData *p_shader) {
+uint32_t RaytracingMaterials::surface_get_id(void *p_surface, MaterialStorage::MaterialData *p_material, const MaterialStorage::ShaderData *p_shader, bool p_alpha_scissor, float p_alpha_min) {
 	if (!supported) {
 		return INVALID_ID;
 	}
@@ -123,7 +127,7 @@ uint32_t RaytracingMaterials::surface_get_id(void *p_surface, MaterialStorage::M
 		_material_update(p_material, p_shader);
 	}
 	const MaterialStorage::MaterialData::RaytracingAlpha &alpha = p_material->raytracing_alpha;
-	if (!alpha.supported) {
+	if (!alpha.supported || (p_alpha_scissor && !alpha.has_scissor)) {
 		return INVALID_ID;
 	}
 
@@ -153,7 +157,8 @@ uint32_t RaytracingMaterials::surface_get_id(void *p_surface, MaterialStorage::M
 	surface.index_address[1] = uint32_t(attributes.index_address >> 32);
 	surface.uv_stride = attributes.uv_stride / sizeof(uint32_t);
 	surface.flags = (attributes.uv_compressed ? FLAG_UV_16_BIT : 0) | (attributes.index_address != 0 ? FLAG_INDEXED : 0) | (attributes.index_16_bit ? FLAG_INDEX_16_BIT : 0) | (alpha.clamp ? FLAG_CLAMP : 0);
-	surface.alpha_min = alpha.alpha_min;
+	// Where the material discards for more than one reason, the highest limit decides.
+	surface.alpha_min = MAX(p_alpha_scissor ? alpha.scissor_threshold : 0.0f, p_alpha_min) / alpha.albedo_alpha;
 
 	Vector2 scale = alpha.uv_scale;
 	Vector2 offset = alpha.uv_offset;

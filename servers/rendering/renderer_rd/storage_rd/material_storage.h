@@ -103,12 +103,14 @@ public:
 		virtual bool update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) = 0;
 		virtual ~MaterialData();
 
-		// What rays need to know about a material with alpha scissor, see RaytracingMaterials. Read again when the material changes.
+		// What rays need to know about a material that cuts holes by its alpha, see RaytracingMaterials. Read again when the material changes.
 		struct RaytracingAlpha {
 			bool dirty = true;
 			bool supported = false;
 			bool clamp = false;
-			float alpha_min = 0.0;
+			bool has_scissor = false; // Materials with depth pre-pass alpha have no scissor threshold.
+			float scissor_threshold = 0.0;
+			float albedo_alpha = 1.0;
 			Vector2 uv_scale;
 			Vector2 uv_offset;
 			RID texture;

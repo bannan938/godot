@@ -96,8 +96,10 @@ public:
 	// surface that is cut by its material, then end(), all outside of draw, compute and raytracing lists.
 	void begin();
 	// The ID goes into the instance in the acceleration structure, which must not be opaque.
+	// The surface has a hole where its alpha is below the scissor threshold of the material, if p_alpha_scissor,
+	// or below p_alpha_min.
 	// Returns INVALID_ID if the holes of the surface can't be told from its material.
-	uint32_t surface_get_id(void *p_surface, MaterialStorage::MaterialData *p_material, const MaterialStorage::ShaderData *p_shader);
+	uint32_t surface_get_id(void *p_surface, MaterialStorage::MaterialData *p_material, const MaterialStorage::ShaderData *p_shader, bool p_alpha_scissor, float p_alpha_min);
 	void end();
 
 	// Whether rays can hit any such surface, which needs the variant with the defines.
