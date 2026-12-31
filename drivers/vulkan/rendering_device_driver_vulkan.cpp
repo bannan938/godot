@@ -4503,6 +4503,7 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 	// Set bindings.
 	Vector<Vector<VkDescriptorSetLayoutBinding>> vk_set_bindings;
 	vk_set_bindings.resize(shader_refl.uniform_sets.size());
+	bool uses_acceleration_structures = false;
 	for (uint32_t i = 0; i < shader_refl.uniform_sets.size(); i++) {
 		for (uint32_t j = 0; j < shader_refl.uniform_sets[i].size(); j++) {
 			const ShaderUniform &uniform = shader_refl.uniform_sets[i][j];
@@ -4569,6 +4570,7 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 				} break;
 				case UNIFORM_TYPE_ACCELERATION_STRUCTURE: {
 					layout_binding.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+					uses_acceleration_structures = true;
 				} break;
 				default: {
 					DEV_ASSERT(false);
@@ -4584,7 +4586,9 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 	String error_text;
 	VkShaderModule vk_module;
 	PackedByteArray decoded_spirv;
-	const bool use_respv = (RESPV_ENABLED == 1) && !shader_container_format.get_debug_info_enabled();
+	// re-spirv can't parse the types of acceleration structures and ray queries, so it would only print an error for these shaders.
+	const bool uses_raytracing = uses_acceleration_structures || shader_refl.pipeline_type == PIPELINE_TYPE_RAYTRACING;
+	const bool use_respv = (RESPV_ENABLED == 1) && !shader_container_format.get_debug_info_enabled() && !uses_raytracing;
 	const bool use_respv_per_pipeline = use_respv && !shader_refl.specialization_constants.is_empty();
 	const int64_t stage_count = shader_refl.stages_vector.size();
 	shader_info.vk_stages_create_info.reserve(stage_count);
