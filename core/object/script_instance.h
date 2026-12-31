@@ -83,6 +83,9 @@ public:
 	virtual void refcount_incremented() {}
 	virtual bool refcount_decremented() { return true; } //return true if it can die
 
+	// True if the values of this instance are gone, although its owner still exists.
+	virtual bool is_state_lost() { return false; }
+
 	virtual Script *get_script() const = 0;
 
 	virtual bool is_placeholder() const { return false; }
