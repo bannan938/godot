@@ -2677,6 +2677,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			params.color = rb->get_internal_texture();
 			params.depth = rb->get_depth_texture();
 			params.velocity = rb->get_velocity_buffer(false);
+			if (fsr4_effect->needs_reactive_mask(params.context)) {
+				// The library can't read the mask from the alpha channel of the color texture.
+				params.reactive = rb->create_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_FSR4_REACTIVE, RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1);
+				copy_effects->copy_alpha_to_reactive_mask(params.color, FramebufferCacheRD::get_singleton()->get_cache(params.reactive));
+			}
 			params.output = rb->get_upscaled_texture();
 			params.z_near = p_render_data->scene_data->z_near;
 			params.z_far = p_render_data->scene_data->z_far;

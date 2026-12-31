@@ -71,6 +71,7 @@ void main() {
 #define FLAG_ALPHA_TO_ONE (1 << 5)
 #define FLAG_LINEAR (1 << 6)
 #define FLAG_NORMAL (1 << 7)
+#define FLAG_REACTIVE_MASK (1 << 9)
 
 layout(push_constant, std430) uniform Params {
 	vec4 section;
@@ -187,6 +188,11 @@ void main() {
 	}
 	if (bool(params.flags & FLAG_NORMAL)) {
 		color.rgb = normalize(color.rgb * 2.0 - 1.0) * 0.5 + 0.5;
+	}
+
+	if (bool(params.flags & FLAG_REACTIVE_MASK)) {
+		// Always keep some of the previous frames, as FSR 2 does.
+		color = vec4(min(color.a, 0.9));
 	}
 
 	frag_color = color / params.luminance_multiplier;
