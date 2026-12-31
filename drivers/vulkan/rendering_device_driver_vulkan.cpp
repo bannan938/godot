@@ -606,6 +606,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	fsr4_support = FileAccess::exists(RendererRD::FSR4Effect::get_library_path(false));
 	if (fsr4_support) {
 		_register_requested_device_extension(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME, false);
 		_register_requested_device_extension(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, false);
 		_register_requested_device_extension(VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME, false);
 		_register_requested_device_extension(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME, false);
@@ -1501,7 +1502,9 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 	VkPhysicalDeviceSubgroupSizeControlFeatures subgroup_size_control_features = {};
 	VkPhysicalDeviceShaderIntegerDotProductFeatures integer_dot_product_features = {};
 	VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR compute_shader_derivatives_features = {};
+	VkPhysicalDeviceSeparateDepthStencilLayoutsFeatures separate_depth_stencil_layouts_features = {};
 	VkPhysicalDeviceCooperativeMatrixFeaturesKHR cooperative_matrix_features = {};
+	VkPhysicalDeviceCooperativeMatrix2FeaturesNV cooperative_matrix_2_features = {};
 	VkPhysicalDeviceShaderFloat8FeaturesEXT shader_float8_features = {};
 	fsr4_support = fsr4_support && physical_device_properties.apiVersion >= VK_API_VERSION_1_2;
 	if (fsr4_support) {
@@ -1518,6 +1521,9 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		subgroup_extended_types_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SUBGROUP_EXTENDED_TYPES_FEATURES;
 		subgroup_extended_types_features.pNext = next_features;
 		next_features = &subgroup_extended_types_features;
+		separate_depth_stencil_layouts_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SEPARATE_DEPTH_STENCIL_LAYOUTS_FEATURES;
+		separate_depth_stencil_layouts_features.pNext = next_features;
+		next_features = &separate_depth_stencil_layouts_features;
 		if (enabled_device_extension_names.has(VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME)) {
 			subgroup_size_control_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES;
 			subgroup_size_control_features.pNext = next_features;
@@ -1537,6 +1543,11 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 			cooperative_matrix_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
 			cooperative_matrix_features.pNext = next_features;
 			next_features = &cooperative_matrix_features;
+		}
+		if (enabled_device_extension_names.has(VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME)) {
+			cooperative_matrix_2_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV;
+			cooperative_matrix_2_features.pNext = next_features;
+			next_features = &cooperative_matrix_2_features;
 		}
 		if (enabled_device_extension_names.has(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME)) {
 			shader_float8_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT;
