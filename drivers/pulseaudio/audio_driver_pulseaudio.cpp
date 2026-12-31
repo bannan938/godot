@@ -463,7 +463,7 @@ void AudioDriverPulseAudio::thread_func(void *p_udata) {
 			ret = pa_mainloop_iterate(ad->pa_ml, 0, nullptr);
 		} while (ret > 0);
 
-		if (avail_bytes > 0 && pa_stream_get_state(ad->pa_str) == PA_STREAM_READY) {
+		if (avail_bytes > 0 && ad->pa_str != nullptr && pa_stream_get_state(ad->pa_str) == PA_STREAM_READY) {
 			size_t bytes = pa_stream_writable_size(ad->pa_str);
 			if (bytes > 0) {
 				size_t bytes_to_write = MIN(bytes, avail_bytes);
@@ -492,9 +492,9 @@ void AudioDriverPulseAudio::thread_func(void *p_udata) {
 
 				err = ad->init_output_device();
 				if (err != OK) {
-					ad->active.clear();
-					ad->exit_thread.set();
-					break;
+					// Make the check of the default output device below try again.
+					ad->finish_output_device();
+					ad->default_output_device = String();
 				}
 			}
 
@@ -530,7 +530,7 @@ void AudioDriverPulseAudio::thread_func(void *p_udata) {
 				}
 
 				bool output_changed = old_default_device != ad->default_output_device;
-				if (!output_changed && ad->pa_status > 0) {
+				if (!output_changed && ad->pa_status > 0 && ad->pa_str != nullptr) {
 					// The number of channels can change while the device keeps its name.
 					const pa_channel_map old_map = ad->pa_map;
 					output_changed = ad->detect_channels() == OK && ad->pa_map.channels != ad->output_device_channels;
@@ -542,10 +542,9 @@ void AudioDriverPulseAudio::thread_func(void *p_udata) {
 
 					Error err = ad->init_output_device();
 					if (err != OK) {
+						// There may be no output device right now. Try again when the default one changes.
 						ERR_PRINT("PulseAudio: init_output_device error");
-						ad->active.clear();
-						ad->exit_thread.set();
-						break;
+						ad->finish_output_device();
 					}
 
 					avail_bytes = 0;
@@ -599,9 +598,7 @@ void AudioDriverPulseAudio::thread_func(void *p_udata) {
 
 					err = ad->init_input_device();
 					if (err != OK) {
-						ad->active.clear();
-						ad->exit_thread.set();
-						break;
+						ERR_PRINT("PulseAudio: init_input_device error");
 					}
 				}
 			}
