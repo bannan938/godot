@@ -859,6 +859,13 @@ Ref<Resource> ResourceCache::get_ref(const String &p_path) {
 			ref = Ref<Resource>(*res);
 		}
 
+		if (ref.is_valid() && ref->get_script_instance() && ref->get_script_instance()->is_state_lost()) {
+			// The values of the script are gone, so the resource can't be used again.
+			ref->path_cache = String();
+			resources.erase(p_path);
+			return Ref<Resource>();
+		}
+
 		if (res && ref.is_null()) {
 			// This resource is in the process of being deleted, ignore its existence
 			(*res)->path_cache = String();

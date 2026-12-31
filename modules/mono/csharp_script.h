@@ -375,6 +375,7 @@ class CSharpInstance : public ScriptInstance {
 	bool predelete_notified = false;
 	bool destructing_script_instance = false;
 	int collected_managed_count = 0; // Collected instances that were replaced before their finalizer ran.
+	bool state_lost = false; // The first managed instance was collected, and with it the values of the fields.
 
 	Ref<CSharpScript> script;
 	MonoGCHandleData gchandle;
@@ -439,6 +440,7 @@ public:
 
 	void refcount_incremented() override;
 	bool refcount_decremented() override;
+	bool is_state_lost() override;
 
 	const Variant get_rpc_config() const override;
 

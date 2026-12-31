@@ -1905,8 +1905,13 @@ bool CSharpInstance::_internal_new_managed() {
 bool CSharpInstance::recreate_collected_managed() {
 	MutexLock lock(CSharpLanguage::get_singleton()->language_bind_mutex);
 
-	if (!gchandle.is_released() || !unsafe_referenced) {
-		return true; // Not collected, already replaced, or still being created for the first time.
+	{
+		// The handle is empty for a moment while another thread is swapping it. See: refcount_incremented()
+		MutexLock handle_lock(CSharpLanguage::get_singleton()->script_gchandle_release_mutex);
+		if (!gchandle.is_released() || !unsafe_referenced) {
+			return true; // Not collected, already replaced, or still being created for the first time.
+		}
+		state_lost = true;
 	}
 
 	// The managed side was collected, but its finalizer didn't run yet. The finalizer will release the reference
@@ -1936,11 +1941,13 @@ void CSharpInstance::mono_object_disposed_baseref(GCHandleIntPtr p_gchandle_to_f
 
 	r_remove_script_instance = false;
 
+	RefCounted *rc_owner = static_cast<RefCounted *>(owner);
+
 	if (p_is_finalizer && collected_managed_count > 0) {
 		// Another managed instance already took over. See: recreate_collected_managed()
 		collected_managed_count--;
-		CSharpLanguage::get_singleton()->pre_unsafe_unreference(owner);
-		r_delete_owner = static_cast<RefCounted *>(owner)->unreference();
+		CSharpLanguage::get_singleton()->pre_unsafe_unreference(rc_owner);
+		r_delete_owner = rc_owner->unreference();
 		return;
 	}
 
@@ -1952,6 +1959,11 @@ void CSharpInstance::mono_object_disposed_baseref(GCHandleIntPtr p_gchandle_to_f
 
 	// Must make sure event signals are not left dangling
 	disconnect_event_signals();
+
+	if (p_is_finalizer) {
+		MutexLock handle_lock(CSharpLanguage::get_singleton()->script_gchandle_release_mutex); // See: is_state_lost()
+		state_lost = true;
+	}
 
 	if (_unreference_owner_unsafe()) {
 		// Safe to self destruct here with memdelete(owner), but it's deferred to the caller to prevent future mistakes.
@@ -1971,9 +1983,12 @@ void CSharpInstance::mono_object_disposed_baseref(GCHandleIntPtr p_gchandle_to_f
 			// unreference and delete it, so we want to keep it.
 			// GC.ReRegisterForFinalize(this) is not safe because the objects referenced by 'this'
 			// could have already been collected. Instead we will create a new managed instance here.
-			if (!_internal_new_managed()) {
-				r_remove_script_instance = true;
+			// The other thread may release its reference at any time, so hold one until the new instance has its own.
+			if (!rc_owner->reference()) {
+				return; // The other thread is deleting the owner. See: ~CSharpInstance()
 			}
+			r_remove_script_instance = !_internal_new_managed();
+			r_delete_owner = rc_owner->unreference();
 		}
 	}
 }
@@ -2079,6 +2094,13 @@ bool CSharpInstance::refcount_decremented() {
 	return ref_dying;
 }
 
+bool CSharpInstance::is_state_lost() {
+	MutexLock lock(CSharpLanguage::get_singleton()->script_gchandle_release_mutex); // See: refcount_incremented()
+
+	// The managed side was collected, and either replaced or its finalizer didn't release the owner yet.
+	return state_lost || (base_ref_counted && unsafe_referenced && gchandle.is_released());
+}
+
 const Variant CSharpInstance::get_rpc_config() const {
 	return script->get_rpc_config();
 }
@@ -2154,6 +2176,11 @@ CSharpInstance::CSharpInstance(const Ref<CSharpScript> &p_script) :
 }
 
 CSharpInstance::~CSharpInstance() {
+	if (state_lost) {
+		// The finalizer may still be using this instance in another thread. See: mono_object_disposed_baseref()
+		MutexLock lock(CSharpLanguage::get_singleton()->language_bind_mutex);
+	}
+
 	destructing_script_instance = true;
 
 	// Must make sure event signals are not left dangling
