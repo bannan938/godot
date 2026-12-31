@@ -93,6 +93,7 @@ void RaytracedShadows::process(Ref<RenderSceneBuffersRD> p_render_buffers, Histo
 	}
 	if (!p_render_buffers->has_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_MASK)) {
 		p_render_buffers->create_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_MASK, RD::DATA_FORMAT_R8G8B8A8_UNORM, usage, RD::TEXTURE_SAMPLES_1, size, 1);
+		p_render_buffers->create_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_FILTERED, RD::DATA_FORMAT_R8G8B8A8_UNORM, usage, RD::TEXTURE_SAMPLES_1, size, 1);
 	}
 	// The history of a viewport is lost when its buffers are made again, for example when it is resized.
 	if (soft && !p_render_buffers->has_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_HISTORY_0)) {
@@ -100,7 +101,6 @@ void RaytracedShadows::process(Ref<RenderSceneBuffersRD> p_render_buffers, Histo
 		p_render_buffers->create_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_HISTORY_1, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, size, 1);
 		p_render_buffers->create_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_SURFACE_0, RD::DATA_FORMAT_R16G16_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, size, 1);
 		p_render_buffers->create_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_SURFACE_1, RD::DATA_FORMAT_R16G16_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, size, 1);
-		p_render_buffers->create_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_FILTERED, RD::DATA_FORMAT_R8G8B8A8_UNORM, usage, RD::TEXTURE_SAMPLES_1, size, 1);
 		r_history.valid = false;
 	}
 	if (!soft) {
@@ -117,14 +117,14 @@ void RaytracedShadows::process(Ref<RenderSceneBuffersRD> p_render_buffers, Histo
 	r_history.light_count = p_light_count;
 
 	RID mask = p_render_buffers->get_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_MASK);
-	RID history, accumulated, history_surface, surface, filtered;
+	RID filtered = p_render_buffers->get_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_FILTERED);
+	RID history, accumulated, history_surface, surface;
 	if (soft) {
 		const bool flip = r_history.frame & 1;
 		history = p_render_buffers->get_texture(RB_SCOPE_RAYTRACED_SHADOWS, flip ? RB_TEX_RAYTRACED_SHADOWS_HISTORY_1 : RB_TEX_RAYTRACED_SHADOWS_HISTORY_0);
 		accumulated = p_render_buffers->get_texture(RB_SCOPE_RAYTRACED_SHADOWS, flip ? RB_TEX_RAYTRACED_SHADOWS_HISTORY_0 : RB_TEX_RAYTRACED_SHADOWS_HISTORY_1);
 		history_surface = p_render_buffers->get_texture(RB_SCOPE_RAYTRACED_SHADOWS, flip ? RB_TEX_RAYTRACED_SHADOWS_SURFACE_1 : RB_TEX_RAYTRACED_SHADOWS_SURFACE_0);
 		surface = p_render_buffers->get_texture(RB_SCOPE_RAYTRACED_SHADOWS, flip ? RB_TEX_RAYTRACED_SHADOWS_SURFACE_0 : RB_TEX_RAYTRACED_SHADOWS_SURFACE_1);
-		filtered = p_render_buffers->get_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_FILTERED);
 	}
 
 	Projection correction;
@@ -136,11 +136,17 @@ void RaytracedShadows::process(Ref<RenderSceneBuffersRD> p_render_buffers, Histo
 	memset(&push_constant, 0, sizeof(FilterPushConstant));
 	push_constant.screen_size[0] = size.x;
 	push_constant.screen_size[1] = size.y;
+	// What the filter needs to get the distance along the view from a value of the depth buffer.
+	const Projection inv_projection = projection.inverse();
+	push_constant.depth_params[0] = inv_projection.columns[2][2];
+	push_constant.depth_params[1] = inv_projection.columns[3][2];
+	push_constant.depth_params[2] = inv_projection.columns[2][3];
+	push_constant.depth_params[3] = inv_projection.columns[3][3];
 
 	{
 		TraceParams params;
 		memset(&params, 0, sizeof(TraceParams));
-		RendererRD::MaterialStorage::store_camera(projection.inverse(), params.inv_projection);
+		RendererRD::MaterialStorage::store_camera(inv_projection, params.inv_projection);
 		RendererRD::MaterialStorage::store_transform(p_cam_transform, params.view_to_world);
 		RendererRD::MaterialStorage::store_camera(r_history.valid ? r_history.world_to_clip : world_to_clip, params.prev_world_to_clip);
 		const Vector3 prev_camera_position = r_history.valid ? r_history.camera_position : p_cam_transform.origin;
@@ -201,14 +207,15 @@ void RaytracedShadows::process(Ref<RenderSceneBuffersRD> p_render_buffers, Histo
 	RD::get_singleton()->compute_list_add_barrier(compute_list);
 
 	// The filter runs along X into a texture between the passes, and then along Y into the mask.
-	for (int i = 0; soft && i < 2; i++) {
+	// Hard shadows were traced into the mask, and only get their edges smoothed.
+	for (int i = 0; i < 2; i++) {
 		RID shader = filter_shader.version_get_shader(filter_shader_version, 0);
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, filter_pipeline.get_rid());
 
-		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, i == 0 ? accumulated : filtered }));
-		RD::Uniform u_surface(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, surface }));
+		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, i == 1 ? filtered : (soft ? accumulated : mask) }));
+		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, p_depth }));
 		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, i == 0 ? filtered : mask);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_source, u_surface), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_source, u_depth), 0);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_dest), 1);
 
 		push_constant.axis[0] = i == 0 ? 1 : 0;
