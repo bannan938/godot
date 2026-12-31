@@ -40,11 +40,13 @@ layout(location = 1) in highp uvec2 in_normal;
 layout(location = 2) in highp uvec2 in_tangent;
 #endif
 #else // MODE_BLEND_PASS
+// The source mesh stores the normal and tangent together in the normal attribute.
 #ifdef USE_NORMAL
-layout(location = 1) in highp vec2 in_normal;
+layout(location = 1) in highp vec4 in_normal_tangent;
+#define in_normal in_normal_tangent.xy
 #endif
 #ifdef USE_TANGENT
-layout(location = 2) in highp vec2 in_tangent;
+#define in_tangent in_normal_tangent.zw
 #endif
 #endif // MODE_BLEND_PASS
 
