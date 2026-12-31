@@ -98,8 +98,12 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 	if (!p_render_buffers->has_texture(SNAME("taa"), SNAME("history_a"))) {
 		uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
 
-		p_render_buffers->create_texture(SNAME("taa"), SNAME("history_a"), p_format, usage_bits);
-		p_render_buffers->create_texture(SNAME("taa"), SNAME("history_b"), p_format, usage_bits);
+		uint32_t history_usage_bits = usage_bits | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+		p_render_buffers->create_texture(SNAME("taa"), SNAME("history_a"), p_format, history_usage_bits);
+		p_render_buffers->create_texture(SNAME("taa"), SNAME("history_b"), p_format, history_usage_bits);
+		// Clear so alpha (accumulated sample count) starts at 0.
+		RD::get_singleton()->texture_clear(p_render_buffers->get_texture(SNAME("taa"), SNAME("history_a")), Color(0, 0, 0, 0), 0, 1, 0, view_count);
+		RD::get_singleton()->texture_clear(p_render_buffers->get_texture(SNAME("taa"), SNAME("history_b")), Color(0, 0, 0, 0), 0, 1, 0, view_count);
 
 		p_render_buffers->create_texture(SNAME("taa"), SNAME("prev_velocity_a"), RD::DATA_FORMAT_R16G16_SFLOAT, usage_bits);
 		p_render_buffers->create_texture(SNAME("taa"), SNAME("prev_velocity_b"), RD::DATA_FORMAT_R16G16_SFLOAT, usage_bits);
@@ -122,21 +126,23 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 		RID internal_texture = p_render_buffers->get_internal_texture(v);
 		RID velocity_buffer = p_render_buffers->get_velocity_buffer(false, v);
 
-		RID taa_output = p_render_buffers->get_texture_slice(SNAME("taa"), SNAME("history_a"), v, 0);
-		RID taa_history = p_render_buffers->get_texture_slice(SNAME("taa"), SNAME("history_b"), v, 0);
-		RID taa_prev_velocity_dest = p_render_buffers->get_texture_slice(SNAME("taa"), SNAME("prev_velocity_a"), v, 0);
-		RID taa_prev_velocity = p_render_buffers->get_texture_slice(SNAME("taa"), SNAME("prev_velocity_b"), v, 0);
+		RID taa_history = p_render_buffers->get_texture_slice(SNAME("taa"), SNAME("history_a"), v, 0);
+		RID taa_output = p_render_buffers->get_texture_slice(SNAME("taa"), SNAME("history_b"), v, 0);
+		RID taa_prev_velocity = p_render_buffers->get_texture_slice(SNAME("taa"), SNAME("prev_velocity_a"), v, 0);
+		RID taa_prev_velocity_dest = p_render_buffers->get_texture_slice(SNAME("taa"), SNAME("prev_velocity_b"), v, 0);
 		if (taa_buffers->current == 1) {
-			SWAP(taa_output, taa_history);
-			SWAP(taa_prev_velocity_dest, taa_prev_velocity);
+			SWAP(taa_history, taa_output);
+			SWAP(taa_prev_velocity, taa_prev_velocity_dest);
 		}
 
 		if (!just_allocated) {
 			RID depth_texture = p_render_buffers->get_depth_texture(v);
 			resolve(internal_texture, taa_output, depth_texture, velocity_buffer, taa_prev_velocity, taa_prev_velocity_dest, taa_history, Size2(internal_size.x, internal_size.y), p_z_near, p_z_far);
-			copy_effects->copy_to_rect(taa_output, internal_texture, Rect2(0, 0, internal_size.x, internal_size.y));
+			// The accumulation count in the alpha channel must not end up in the image.
+			copy_effects->copy_to_rect(taa_output, internal_texture, Rect2(0, 0, internal_size.x, internal_size.y), false, false, false, false, true);
 		} else {
-			copy_effects->copy_to_rect(internal_texture, taa_output, Rect2(0, 0, internal_size.x, internal_size.y));
+			// Copy color history and set accum count to 1, for 50/50 blend next frame
+			copy_effects->copy_to_rect(internal_texture, taa_output, Rect2(0, 0, internal_size.x, internal_size.y), false, false, false, false, true);
 			copy_effects->copy_to_rect(velocity_buffer, taa_prev_velocity_dest, Rect2(0, 0, internal_size.x, internal_size.y));
 		}
 	}
