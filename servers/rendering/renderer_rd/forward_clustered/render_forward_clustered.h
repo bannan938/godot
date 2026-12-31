@@ -306,10 +306,15 @@ private:
 	struct SceneState {
 		// This struct is loaded into Set 1 - Binding 1, populated at start of rendering a frame, must match with shader code
 		struct UBO {
-			uint32_t cluster_shift;
-			uint32_t cluster_width;
-			uint32_t cluster_type_size;
-			uint32_t max_cluster_element_count_div_32;
+			uint32_t tile_shift;
+			uint32_t tiles_per_row;
+			uint32_t bitmasks_per_type_count;
+			uint32_t bitmasks_per_tile_count;
+
+			uint32_t cluster_z_bin_offset;
+			uint32_t cluster_z_bin_count;
+			float cluster_z_bin_scale;
+			uint32_t cluster_z_bin_mask_offset;
 
 			uint32_t ss_effects_flags;
 			float ssao_light_affect;
@@ -521,12 +526,14 @@ private:
 			FLAG_USES_STENCIL = 262144,
 		};
 
-		union {
+		union SortKey {
 			struct {
 				uint64_t sort_key1;
 				uint64_t sort_key2;
 			};
 			struct {
+				uint64_t depth_layer : 4;
+
 				// Needs to be grouped together to be used in RenderElementInfo, as the value is masked directly.
 				uint64_t lod_index : 8;
 				uint64_t uses_softshadow : 1;
@@ -538,7 +545,6 @@ private:
 				// Sorted based on optimal order for respecting priority and reducing the amount of rebinding of shaders, materials,
 				// and geometry. This current order was found to be the most optimal in large projects. If you wish to measure
 				// differences, refer to RenderingDeviceGraph and the methods available to print statistics for draw lists.
-				uint64_t depth_layer : 4;
 				uint64_t surface_index : 8;
 				uint64_t geometry_id : 32;
 				uint64_t material_id_hi : 8;

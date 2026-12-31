@@ -143,7 +143,6 @@ private:
 			VOLUMETRIC_FOG_PROCESS_SHADER_DENSITY_WITH_SDFGI,
 			VOLUMETRIC_FOG_PROCESS_SHADER_FILTER,
 			VOLUMETRIC_FOG_PROCESS_SHADER_FOG,
-			VOLUMETRIC_FOG_PROCESS_SHADER_COPY,
 			VOLUMETRIC_FOG_PROCESS_SHADER_MAX,
 		};
 
@@ -153,7 +152,7 @@ private:
 
 			float fog_frustum_end;
 			float ambient_inject;
-			float z_far;
+			float z_near;
 			uint32_t filter_axis;
 
 			float ambient_color[3];
@@ -171,19 +170,25 @@ private:
 			float detail_spread;
 			float gi_inject;
 			uint32_t max_voxel_gi_instances;
-			uint32_t cluster_type_size;
+			uint32_t bitmasks_per_type_count;
 
 			float screen_size[2];
-			uint32_t cluster_shift;
-			uint32_t cluster_width;
+			uint32_t tile_shift;
+			uint32_t tiles_per_row;
 
-			uint32_t max_cluster_element_count_div_32;
+			uint32_t bitmasks_per_tile_count;
 			uint32_t use_temporal_reprojection;
 			uint32_t temporal_frame;
 			float temporal_blend;
 
 			float sky_border_size[2];
-			float pad[2];
+			uint32_t cluster_z_bin_count;
+			float cluster_z_bin_scale;
+
+			uint32_t cluster_z_bin_offset;
+			uint32_t cluster_z_bin_mask_offset;
+			uint32_t pad1;
+			uint32_t pad2;
 
 			float cam_rotation[12];
 			float to_prev_view[16];
@@ -310,20 +315,22 @@ public:
 		float length;
 		float spread;
 
-		RID light_density_map;
-		RID prev_light_density_map;
+		// There are two buffers here so they can ping-pong back and forther instead of copying. One gets written by the
+		// density pass while the other hold the update from the previous which gets used for temporal reprojection.
+		RID light_density_maps[2];
+		uint32_t light_density_map_current_idx = 0; // Index of the map written by the next density pass.
 		RID fog_map;
 		RID density_map;
 		RID light_map;
 		RID emissive_map;
 
 		RID fog_uniform_set;
-		RID copy_uniform_set;
 
 		struct {
-			RID process_uniform_set_density;
-			RID process_uniform_set;
-			RID process_uniform_set2;
+			// These relate to the light_density_map above and get indexed similarly.
+			RID process_uniform_set_density[2];
+			RID process_uniform_set[2];
+			RID process_uniform_set2[2];
 		} gi_dependent_sets;
 
 		RID sdfgi_uniform_set;
@@ -350,7 +357,6 @@ public:
 		Vector2i rb_size;
 		double time;
 		bool is_using_radiance_octmap_array;
-		uint32_t max_cluster_elements;
 		bool volumetric_fog_filter_active;
 		RID shadow_sampler;
 		RID voxel_gi_buffer;

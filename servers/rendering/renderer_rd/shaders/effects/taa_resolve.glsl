@@ -49,6 +49,7 @@ layout(rg16f, set = 0, binding = 2) uniform restrict readonly image2D velocity_b
 layout(rg16f, set = 0, binding = 3) uniform restrict readonly image2D last_velocity_buffer;
 layout(set = 0, binding = 4) uniform sampler2D history_buffer;
 layout(rgba16f, set = 0, binding = 5) uniform restrict writeonly image2D output_buffer;
+layout(rg16f, set = 0, binding = 6) uniform restrict writeonly image2D output_velocity_buffer;
 
 layout(push_constant, std430) uniform Params {
 	vec2 resolution;
@@ -382,4 +383,5 @@ void main() {
 
 	vec3 result = temporal_antialiasing(pos_group_top_left, pos_group, pos_screen, uv, history_buffer);
 	imageStore(output_buffer, ivec2(gl_GlobalInvocationID.xy), vec4(result, 1.0));
+	imageStore(output_velocity_buffer, ivec2(gl_GlobalInvocationID.xy), imageLoad(velocity_buffer, ivec2(gl_GlobalInvocationID.xy)));
 }
