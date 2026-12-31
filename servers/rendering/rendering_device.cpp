@@ -412,6 +412,7 @@ RID RenderingDevice::blas_create(Span<AccelerationStructureGeometry> p_geometrie
 
 	AccelerationStructure acceleration_structure;
 	acceleration_structure.type = RDD::ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+	acceleration_structure.updatable = p_flags.has_flag(ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT);
 	acceleration_structure.driver_id = driver->blas_create(rdd_geometries, p_flags);
 	ERR_FAIL_COND_V_MSG(!acceleration_structure.driver_id, RID(), "Failed to create BLAS.");
 
@@ -507,6 +508,52 @@ Error RenderingDevice::blas_build(RID p_blas) {
 	_blas_remove_tlas_dependencies(blas, p_blas);
 
 	return OK;
+}
+
+Error RenderingDevice::blas_update(RID p_blas) {
+	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
+
+	ERR_FAIL_COND_V_MSG(draw_list.active, ERR_INVALID_PARAMETER, "Updating BLAS is forbidden during creation of a draw list.");
+	ERR_FAIL_COND_V_MSG(compute_list.active, ERR_INVALID_PARAMETER, "Updating BLAS is forbidden during creation of a compute list.");
+	ERR_FAIL_COND_V_MSG(raytracing_list.active, ERR_INVALID_PARAMETER, "Updating BLAS is forbidden during creation of a raytracing list.");
+
+	AccelerationStructure *blas = acceleration_structure_owner.get_or_null(p_blas);
+	ERR_FAIL_NULL_V_MSG(blas, ERR_INVALID_PARAMETER, "BLAS argument is not valid.");
+	ERR_FAIL_COND_V_MSG(blas->type != ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL, ERR_INVALID_PARAMETER, "BLAS argument is not valid.");
+
+	if (!blas->updatable || blas->invalidated) {
+		return blas_build(p_blas);
+	}
+
+	Error err = _acceleration_structure_scratch_buffer_create(blas);
+	ERR_FAIL_COND_V(err != OK, err);
+
+	draw_graph.add_blas_build(blas->driver_id, blas->scratch_buffer, blas->draw_tracker, blas->draw_trackers, true);
+
+	_blas_remove_tlas_dependencies(blas, p_blas);
+
+	return OK;
+}
+
+bool RenderingDevice::blas_is_vertex_format_supported(DataFormat p_format) {
+	ERR_FAIL_INDEX_V(p_format, DATA_FORMAT_MAX, false);
+	return driver->acceleration_structure_is_vertex_format_supported(p_format);
+}
+
+void RenderingDevice::blas_free_scratch_buffer(RID p_blas) {
+	ERR_RENDER_THREAD_GUARD();
+
+	AccelerationStructure *blas = acceleration_structure_owner.get_or_null(p_blas);
+	ERR_FAIL_NULL_MSG(blas, "BLAS argument is not valid.");
+
+	if (blas->scratch_buffer) {
+		// A build that was recorded this frame may still use the buffer, so it is freed when this frame comes around again.
+		Buffer to_dispose = Buffer();
+		to_dispose.driver_id = blas->scratch_buffer;
+		to_dispose.size = driver->buffer_get_allocation_size(blas->scratch_buffer);
+		frames[frame].buffers_to_dispose_of.push_back(to_dispose);
+		blas->scratch_buffer = RDD::BufferID();
+	}
 }
 
 Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance> p_instances) {

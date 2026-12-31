@@ -34,6 +34,15 @@
 /**** MISC ****/
 /**************/
 
+bool RenderingDeviceDriver::acceleration_structure_is_vertex_format_supported(DataFormat p_format) {
+	// The format every raytracing API supports.
+	return p_format == DATA_FORMAT_R32G32B32_SFLOAT;
+}
+
+void RenderingDeviceDriver::command_update_blas(CommandBufferID p_cmd_buffer, AccelerationStructureID p_acceleration_structure, BufferID p_scratch_buffer) {
+	command_build_blas(p_cmd_buffer, p_acceleration_structure, p_scratch_buffer);
+}
+
 uint64_t RenderingDeviceDriver::api_trait_get(ApiTrait p_trait) {
 	// Sensible canonical defaults.
 	switch (p_trait) {
