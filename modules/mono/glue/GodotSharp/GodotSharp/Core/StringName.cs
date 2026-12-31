@@ -35,8 +35,11 @@ namespace Godot
 
         public void Dispose(bool disposing)
         {
-            // Always dispose `NativeValue` even if disposing is true
-            NativeValue.DangerousSelfRef.Dispose();
+            // Always dispose `NativeValue` even if disposing is true.
+            // Dispose a copy on the stack, because the GC can move this object during the native call.
+            var self = (godot_string_name)NativeValue;
+            NativeValue = default;
+            self.Dispose();
 
             if (_weakReferenceToSelf != null)
             {
