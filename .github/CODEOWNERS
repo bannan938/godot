@@ -201,6 +201,10 @@
 /modules/hdr/                                 @godotengine/asset-pipeline
 /modules/hdr/**/*.py                          @godotengine/asset-pipeline @godotengine/buildsystem
 /modules/hdr/**/SCsub                         @godotengine/asset-pipeline @godotengine/buildsystem
+/modules/ies/                                 @godotengine/asset-pipeline
+/modules/ies/**/*.py                          @godotengine/asset-pipeline @godotengine/buildsystem
+/modules/ies/**/SCsub                         @godotengine/asset-pipeline @godotengine/buildsystem
+/modules/ies/tests/                           @godotengine/asset-pipeline @godotengine/tests
 /modules/jpg/                                 @godotengine/asset-pipeline
 /modules/jpg/**/*.py                          @godotengine/asset-pipeline @godotengine/buildsystem
 /modules/jpg/**/SCsub                         @godotengine/asset-pipeline @godotengine/buildsystem
