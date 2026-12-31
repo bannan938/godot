@@ -52,7 +52,11 @@ protected:
 	float auto_exposure_max = 64.0;
 	float auto_exposure_speed = 0.5;
 	float auto_exposure_scale = 0.4;
+	bool auto_exposure_histogram_enabled = false;
+	float auto_exposure_histogram_low_percent = 10.0;
+	float auto_exposure_histogram_high_percent = 90.0;
 	virtual void _update_auto_exposure() {}
+	void _update_auto_exposure_histogram();
 
 public:
 	virtual RID get_rid() const override;
@@ -69,6 +73,12 @@ public:
 	float get_auto_exposure_speed() const;
 	void set_auto_exposure_scale(float p_auto_exposure_scale);
 	float get_auto_exposure_scale() const;
+	void set_auto_exposure_histogram_enabled(bool p_enabled);
+	bool is_auto_exposure_histogram_enabled() const;
+	void set_auto_exposure_histogram_low_percent(float p_percent);
+	float get_auto_exposure_histogram_low_percent() const;
+	void set_auto_exposure_histogram_high_percent(float p_percent);
+	float get_auto_exposure_histogram_high_percent() const;
 
 	CameraAttributes();
 	~CameraAttributes();

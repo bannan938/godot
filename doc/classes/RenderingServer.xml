@@ -63,6 +63,16 @@
 				Sets the parameters to use with the auto-exposure effect. These parameters take on the same meaning as their counterparts in [CameraAttributes] and [CameraAttributesPractical].
 			</description>
 		</method>
+		<method name="camera_attributes_set_auto_exposure_histogram">
+			<return type="void" />
+			<param index="0" name="camera_attributes" type="RID" />
+			<param index="1" name="enable" type="bool" />
+			<param index="2" name="low_fraction" type="float" />
+			<param index="3" name="high_fraction" type="float" />
+			<description>
+				Sets whether the auto-exposure effect measures the scene with a luminance histogram, and which part of the pixels counts. [param low_fraction] and [param high_fraction] are fractions from [code]0.0[/code] to [code]1.0[/code] of all pixels sorted from dark to bright. See [member CameraAttributes.auto_exposure_histogram_enabled].
+			</description>
+		</method>
 		<method name="camera_attributes_set_dof_blur">
 			<return type="void" />
 			<param index="0" name="camera_attributes" type="RID" />

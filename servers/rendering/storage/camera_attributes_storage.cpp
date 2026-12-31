@@ -265,3 +265,29 @@ uint64_t RendererCameraAttributes::camera_attributes_get_auto_exposure_version(R
 	ERR_FAIL_NULL_V(cam_attributes, 0);
 	return cam_attributes->auto_exposure_version;
 }
+
+void RendererCameraAttributes::camera_attributes_set_auto_exposure_histogram(RID p_camera_attributes, bool p_enable, float p_low_fraction, float p_high_fraction) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL(cam_attributes);
+	cam_attributes->auto_exposure_use_histogram = p_enable;
+	cam_attributes->auto_exposure_histogram_low_fraction = CLAMP(p_low_fraction, 0.0f, 1.0f);
+	cam_attributes->auto_exposure_histogram_high_fraction = CLAMP(p_high_fraction, cam_attributes->auto_exposure_histogram_low_fraction, 1.0f);
+}
+
+bool RendererCameraAttributes::camera_attributes_uses_auto_exposure_histogram(RID p_camera_attributes) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL_V(cam_attributes, false);
+	return cam_attributes->auto_exposure_use_histogram;
+}
+
+float RendererCameraAttributes::camera_attributes_get_auto_exposure_histogram_low_fraction(RID p_camera_attributes) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL_V(cam_attributes, 0.0);
+	return cam_attributes->auto_exposure_histogram_low_fraction;
+}
+
+float RendererCameraAttributes::camera_attributes_get_auto_exposure_histogram_high_fraction(RID p_camera_attributes) {
+	CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);
+	ERR_FAIL_NULL_V(cam_attributes, 1.0);
+	return cam_attributes->auto_exposure_histogram_high_fraction;
+}

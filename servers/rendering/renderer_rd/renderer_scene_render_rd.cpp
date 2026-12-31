@@ -596,7 +596,10 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		double step = RSG::camera_attributes->camera_attributes_get_auto_exposure_adjust_speed(p_render_data->camera_attributes) * time_step;
 		float auto_exposure_min_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_min_sensitivity(p_render_data->camera_attributes);
 		float auto_exposure_max_sensitivity = RSG::camera_attributes->camera_attributes_get_auto_exposure_max_sensitivity(p_render_data->camera_attributes);
-		luminance->luminance_reduction(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate);
+		bool auto_exposure_use_histogram = RSG::camera_attributes->camera_attributes_uses_auto_exposure_histogram(p_render_data->camera_attributes);
+		float auto_exposure_histogram_low = RSG::camera_attributes->camera_attributes_get_auto_exposure_histogram_low_fraction(p_render_data->camera_attributes);
+		float auto_exposure_histogram_high = RSG::camera_attributes->camera_attributes_get_auto_exposure_histogram_high_fraction(p_render_data->camera_attributes);
+		luminance->luminance_reduction(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate, auto_exposure_use_histogram, auto_exposure_histogram_low, auto_exposure_histogram_high);
 
 		// Swap final reduce with prev luminance.
 
