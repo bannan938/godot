@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/templates/paged_allocator.h"
+#include "core/templates/radix_sort.h"
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
 #include "servers/rendering/renderer_rd/effects/fsr2.h"
@@ -725,22 +726,64 @@ private:
 			element_info.clear();
 		}
 
-		//should eventually be replaced by radix
-
 		struct SortByKey {
 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurfaceDataCache *A, const GeometryInstanceSurfaceDataCache *B) const {
 				return (A->sort.sort_key2 == B->sort.sort_key2) ? (A->sort.sort_key1 < B->sort.sort_key1) : (A->sort.sort_key2 < B->sort.sort_key2);
 			}
 		};
 
+		// A copy of the key next to the pointer, so that the radix sort reads memory in order.
+		struct SortEntry {
+			uint64_t sort_key1;
+			uint64_t sort_key2;
+			GeometryInstanceSurfaceDataCache *element;
+		};
+
+		struct SortEntryKey1 {
+			_FORCE_INLINE_ uint64_t operator()(const SortEntry &p_entry) const {
+				return p_entry.sort_key1;
+			}
+		};
+
+		struct SortEntryKey2 {
+			_FORCE_INLINE_ uint64_t operator()(const SortEntry &p_entry) const {
+				return p_entry.sort_key2;
+			}
+		};
+
+		// Below this size the comparison sort is faster, as the radix sort has a fixed cost for every byte of the key.
+		static const uint32_t RADIX_SORT_MIN_SIZE = 64;
+
+		LocalVector<SortEntry> sort_entries;
+		LocalVector<SortEntry> sort_scratch;
+
 		void sort_by_key() {
-			SortArray<GeometryInstanceSurfaceDataCache *, SortByKey> sorter;
-			sorter.sort(elements.ptr(), elements.size());
+			sort_by_key_range(0, elements.size());
 		}
 
 		void sort_by_key_range(uint32_t p_from, uint32_t p_size) {
-			SortArray<GeometryInstanceSurfaceDataCache *, SortByKey> sorter;
-			sorter.sort(elements.ptr() + p_from, p_size);
+			GeometryInstanceSurfaceDataCache **range = elements.ptr() + p_from;
+			if (p_size < RADIX_SORT_MIN_SIZE) {
+				SortArray<GeometryInstanceSurfaceDataCache *, SortByKey> sorter;
+				sorter.sort(range, p_size);
+				return;
+			}
+
+			sort_entries.resize(p_size);
+			sort_scratch.resize(p_size);
+			for (uint32_t i = 0; i < p_size; i++) {
+				sort_entries[i].sort_key1 = range[i]->sort.sort_key1;
+				sort_entries[i].sort_key2 = range[i]->sort.sort_key2;
+				sort_entries[i].element = range[i];
+			}
+			// The radix sort is stable, so sorting by the low half first gives the order of the whole key.
+			RadixSort<SortEntry, SortEntryKey1, uint64_t> sorter_key1;
+			sorter_key1.sort(sort_entries.ptr(), sort_scratch.ptr(), p_size);
+			RadixSort<SortEntry, SortEntryKey2, uint64_t> sorter_key2;
+			sorter_key2.sort(sort_entries.ptr(), sort_scratch.ptr(), p_size);
+			for (uint32_t i = 0; i < p_size; i++) {
+				range[i] = sort_entries[i].element;
+			}
 		}
 
 		struct SortByDepth {
