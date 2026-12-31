@@ -58,6 +58,8 @@ layout(set = 1, binding = 0) uniform sampler2D source_auto_exposure;
 
 #if defined(MODE_LINEARIZE_DEPTH_COPY) || defined(MODE_SIMPLE_COPY_DEPTH)
 layout(r32f, set = 3, binding = 0) uniform restrict writeonly image2D dest_buffer;
+#elif defined(MODE_GLOW_UPSAMPLE)
+layout(rgba16f, set = 3, binding = 0) uniform restrict image2D dest_buffer;
 #elif defined(DST_IMAGE_8BIT)
 layout(rgba8, set = 3, binding = 0) uniform restrict writeonly image2D dest_buffer;
 #else
@@ -91,6 +93,14 @@ void main() {
 	color = mix(color, vec4(100.0, 100.0, 100.0, 1.0), isnan(color));
 
 	imageStore(dest_buffer, pos + params.target, color);
+#endif
+
+#ifdef MODE_GLOW_UPSAMPLE
+	// Add the smaller levels, which are already combined in the source, to this level.
+	// "glow_strength" and "glow_bloom" are the weights of the source and of this level here.
+	vec4 color = imageLoad(dest_buffer, pos) * params.glow_bloom;
+	color += textureLod(source_color, (vec2(pos) + 0.5) / vec2(params.section.zw), 0.0) * params.glow_strength;
+	imageStore(dest_buffer, pos, color);
 #endif
 
 #ifdef MODE_GAUSSIAN_BLUR
