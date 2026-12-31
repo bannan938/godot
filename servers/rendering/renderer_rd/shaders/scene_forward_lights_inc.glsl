@@ -100,6 +100,17 @@ half V_Kelemen(half LdotH) {
 	return saturateHalf(half(0.25) / (LdotH * LdotH + half(1e-4)));
 }
 
+#if defined(SPECULAR_HAIR) && defined(LIGHT_ANISOTROPY_USED)
+// Kajiya and Kay 1989, "Rendering Fur with Three Dimensional Textures": the highlight depends on the angle to the strand.
+// Normalized like a microfacet distribution. "strand" must be normalized.
+half D_KajiyaKay(vec3 strand, vec3 H, float alpha) {
+	float exponent = 2.0 / (alpha * alpha) - 2.0;
+	float SdotH = dot(strand, H);
+	float sin2 = max(1.0 - SdotH * SdotH, 0.0);
+	return half(smoothstep(-1.0, 0.0, SdotH) * sqrt((exponent + 2.0) / (8.0 * M_PI)) * pow(sin2, exponent * 0.5));
+}
+#endif
+
 #ifdef LIGHT_SHEEN_USED
 half D_Charlie(half NdotH, half alpha) {
 	// Estevez and Kulla 2017, "Production Friendly Microfacet Sheen BRDF"
@@ -306,6 +317,23 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 
 #elif defined(SPECULAR_DISABLED)
 		// Do nothing.
+
+#elif defined(SPECULAR_HAIR) && defined(LIGHT_ANISOTROPY_USED)
+		// Two highlights along the strands, from Scheuermann 2004, "Practical Real-Time Hair Rendering and Shading".
+		// The first is reflected by the surface of the hair and shifted towards the tip.
+		// The second went through the hair, so it is wider, has the color of the hair, and is shifted towards the root.
+		// It counts twice, as a fiber focuses it on the side of the light. That also makes it as high as the first.
+		vec3 strand = vec3(anisotropy >= half(0.0) ? -B : T); // From the root to the tip, B points against V.
+		float alpha_hair = float(roughness * roughness);
+		half D1 = D_KajiyaKay(normalize(strand + vec3(N) * 0.12), vec3(H), alpha_hair);
+		half D2 = D_KajiyaKay(normalize(strand - vec3(N) * 0.18), vec3(H), min(alpha_hair * 2.0, 1.0));
+#if !defined(LIGHT_CLEARCOAT_USED)
+		half cLdotH5 = SchlickFresnel(cLdotH);
+#endif
+		half f90 = clamp(dot(f0, hvec3(50.0 * 0.33)), metallic, half(1.0));
+		hvec3 F = f0 + (f90 - f0) * cLdotH5;
+		hvec3 specular_brdf_NL = cNdotL * V_Kelemen(cLdotH) * F * (D1 + half(2.0) * D2 * sqrt(albedo));
+		specular_light += specular_brdf_NL * light_color * attenuation * cc_attenuation * specular_amount;
 
 #elif defined(SPECULAR_SCHLICK_GGX)
 		// shlick+ggx as default
