@@ -884,7 +884,7 @@ private:
 	LocalVector<RD::AccelerationStructureInstance> raytracing_tlas_instances;
 
 	bool _raytraced_ao_is_used(const Ref<RenderSceneBuffersRD> &p_render_buffers, RID p_environment) const;
-	bool _raytracing_update_tlas(Ref<RenderBufferDataForwardClustered> p_rb_data);
+	bool _raytracing_update_tlas(Ref<RenderBufferDataForwardClustered> p_rb_data, const Vector3 &p_camera_position);
 	void _process_raytraced_ao(Ref<RenderSceneBuffersRD> p_render_buffers, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_environment, RID p_normal_buffer, const RenderSceneDataRD *p_scene_data);
 
 	/* Cluster builder */
