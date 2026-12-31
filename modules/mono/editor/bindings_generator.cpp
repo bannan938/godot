@@ -2881,6 +2881,7 @@ Error BindingsGenerator::_generate_cs_method(const BindingsGenerator::TypeInterf
 
 	String arguments_sig;
 	StringBuilder cs_in_statements;
+	StringBuilder cs_keep_alive_statements;
 	bool cs_in_expr_is_unsafe = false;
 
 	String icall_params = method_bind_field;
@@ -2961,11 +2962,14 @@ Error BindingsGenerator::_generate_cs_method(const BindingsGenerator::TypeInterf
 
 		icall_params += ", ";
 
+		String cs_in_name = iarg.name;
+
 		if (iarg.default_argument.size() && iarg.def_param_mode != ArgumentInterface::CONSTANT && !use_span_for_arg) {
 			// The default value of an argument must be constant. Otherwise we make it Nullable and do the following:
 			// Type arg_in = arg.HasValue ? arg.Value : <non-const default value>;
 			String arg_or_defval_local = iarg.name;
 			arg_or_defval_local += "OrDefVal";
+			cs_in_name = arg_or_defval_local;
 
 			cs_in_statements << INDENT2 << arg_cs_type << " " << arg_or_defval_local << " = " << iarg.name;
 
@@ -3019,6 +3023,10 @@ Error BindingsGenerator::_generate_cs_method(const BindingsGenerator::TypeInterf
 		}
 
 		cs_in_expr_is_unsafe |= arg_type->cs_in_expr_is_unsafe;
+
+		if (arg_type->cs_in_needs_keep_alive && !use_span_for_arg) {
+			cs_keep_alive_statements << INDENT2 "global::System.GC.KeepAlive(" << cs_in_name << ");\n";
+		}
 	}
 
 	if (p_use_span && !has_span_argument) {
@@ -3155,6 +3163,7 @@ Error BindingsGenerator::_generate_cs_method(const BindingsGenerator::TypeInterf
 		if (!p_itype.is_singleton && !p_imethod.is_static) {
 			p_output << INDENT2 "global::System.GC.KeepAlive(this);\n";
 		}
+		p_output << cs_keep_alive_statements.as_string();
 
 		if (return_type->cname != name_cache.type_void) {
 			p_output << INDENT2 "return " CS_LOCAL_RET ";\n";
@@ -3920,6 +3929,7 @@ bool BindingsGenerator::_populate_object_type_interfaces() {
 		itype.cs_type = itype.proxy_name;
 
 		itype.cs_in_expr = "GodotObject." CS_STATIC_METHOD_GETINSTANCE "(%0)";
+		itype.cs_in_needs_keep_alive = true;
 
 		itype.cs_out = "%5%4 (%2)%0(%1);";
 
@@ -4858,6 +4868,7 @@ void BindingsGenerator::_populate_builtin_type_interfaces() {
 	itype.proxy_name = "StringName";
 	itype.cs_type = itype.proxy_name;
 	itype.cs_in_expr = "(%1)(%0?.NativeValue ?? default)";
+	itype.cs_in_needs_keep_alive = true;
 	// Cannot pass null StringName to ptrcall
 	itype.c_out = "%5%4 %0.CreateTakingOwnershipOfDisposableValue(%1);\n";
 	itype.c_arg_in = "&%s";
@@ -4876,6 +4887,7 @@ void BindingsGenerator::_populate_builtin_type_interfaces() {
 	itype.proxy_name = "NodePath";
 	itype.cs_type = itype.proxy_name;
 	itype.cs_in_expr = "(%1)(%0?.NativeValue ?? default)";
+	itype.cs_in_needs_keep_alive = true;
 	// Cannot pass null NodePath to ptrcall
 	itype.c_out = "%5%4 %0.CreateTakingOwnershipOfDisposableValue(%1);\n";
 	itype.c_arg_in = "&%s";
@@ -4949,6 +4961,7 @@ void BindingsGenerator::_populate_builtin_type_interfaces() {
 	itype.proxy_name = "ReadOnlySpan<Variant>";
 	itype.cs_type = "params Variant[]";
 	itype.cs_in_expr = "%0";
+	itype.cs_in_needs_keep_alive = true;
 	// c_type, c_in and c_arg_in are hard-coded in the generator.
 	// c_out and c_type_out are not applicable to VarArg.
 	itype.c_arg_in = "&%s_in";
@@ -4999,7 +5012,9 @@ void BindingsGenerator::_populate_builtin_type_interfaces() {
 	itype.proxy_name = itype.name;
 	itype.type_parameter_count = 1;
 	itype.cs_type = BINDINGS_NAMESPACE_COLLECTIONS "." + itype.proxy_name;
-	itype.cs_in_expr = "(%1)(%0 ?? new()).NativeValue";
+	// Assign the default value, so it can be kept alive during the call.
+	itype.cs_in_expr = "(%1)(%0 ??= new()).NativeValue";
+	itype.cs_in_needs_keep_alive = true;
 	itype.c_out = "%5%4 %0.CreateTakingOwnershipOfDisposableValue(%1);\n";
 	itype.c_arg_in = "&%s";
 	itype.c_type = "godot_array";
@@ -5026,7 +5041,9 @@ void BindingsGenerator::_populate_builtin_type_interfaces() {
 	itype.proxy_name = itype.name;
 	itype.type_parameter_count = 2;
 	itype.cs_type = BINDINGS_NAMESPACE_COLLECTIONS "." + itype.proxy_name;
-	itype.cs_in_expr = "(%1)(%0 ?? new()).NativeValue";
+	// Assign the default value, so it can be kept alive during the call.
+	itype.cs_in_expr = "(%1)(%0 ??= new()).NativeValue";
+	itype.cs_in_needs_keep_alive = true;
 	itype.c_out = "%5%4 %0.CreateTakingOwnershipOfDisposableValue(%1);\n";
 	itype.c_arg_in = "&%s";
 	itype.c_type = "godot_dictionary";
