@@ -33,6 +33,7 @@
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/effects/raytraced_shadows.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/raytraced_shadows_filter.glsl.gen.h"
+#include "servers/rendering/renderer_rd/storage_rd/raytracing_materials.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 
 #define RB_SCOPE_RAYTRACED_SHADOWS SNAME("raytraced_shadows")
@@ -75,6 +76,12 @@ public:
 	};
 
 private:
+	enum TraceMode {
+		TRACE_MODE_OPAQUE,
+		TRACE_MODE_ALPHA, // Some surfaces have holes cut by their material.
+		TRACE_MODE_MAX,
+	};
+
 	enum FilterMode {
 		FILTER_MODE_INTERMEDIATE,
 		FILTER_MODE_FINAL,
@@ -118,7 +125,7 @@ private:
 
 	RaytracedShadowsShaderRD trace_shader;
 	RID trace_shader_version;
-	PipelineDeferredRD trace_pipeline;
+	PipelineDeferredRD trace_pipelines[TRACE_MODE_MAX];
 	RID trace_params_buffer;
 
 	RaytracedShadowsFilterShaderRD filter_shader;
@@ -128,12 +135,12 @@ private:
 	RID nearest_sampler;
 
 public:
-	RaytracedShadows();
+	RaytracedShadows(const RaytracingMaterials &p_materials);
 	~RaytracedShadows();
 
 	// Writes the shadows of p_lights to the channels of the mask of p_render_buffers, 1 where a surface is lit.
 	// p_projection and p_cam_transform are those that the depth buffer was drawn with.
-	void process(Ref<RenderSceneBuffersRD> p_render_buffers, History &r_history, RID p_tlas, RID p_depth, const Projection &p_projection, const Transform3D &p_cam_transform, const Light *p_lights, uint32_t p_light_count, int p_ray_count);
+	void process(Ref<RenderSceneBuffersRD> p_render_buffers, History &r_history, RID p_tlas, RaytracingMaterials &p_materials, RID p_depth, const Projection &p_projection, const Transform3D &p_cam_transform, const Light *p_lights, uint32_t p_light_count, int p_ray_count);
 };
 
 } // namespace RendererRD

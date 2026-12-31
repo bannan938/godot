@@ -1852,7 +1852,7 @@ void RenderForwardClustered::_process_raytraced_shadows(Ref<RenderSceneBuffersRD
 	RENDER_TIMESTAMP("Process Raytraced Shadows");
 
 	const int ray_count = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/raytraced_rays");
-	raytraced_shadows->process(p_render_buffers, p_rb_data->raytracing.shadows_history, p_rb_data->raytracing.tlas, p_render_buffers->get_depth_texture(0), p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, lights, light_count, ray_count);
+	raytraced_shadows->process(p_render_buffers, p_rb_data->raytracing.shadows_history, p_rb_data->raytracing.tlas, *raytracing_materials, p_render_buffers->get_depth_texture(0), p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, lights, light_count, ray_count);
 	p_rb_data->raytracing.shadows_ready = true;
 }
 
@@ -5974,7 +5974,7 @@ RenderForwardClustered::RenderForwardClustered() {
 		raytraced_ao = memnew(RendererRD::RaytracedAO(*raytracing_materials));
 		raytraced_ao_enabled = int(GLOBAL_GET("rendering/environment/ssao/type")) == RSE::ENV_SSAO_TYPE_RAYTRACED;
 		raytraced_ao_rays = CLAMP(int(GLOBAL_GET("rendering/environment/ssao/raytraced_rays")), 1, 8);
-		raytraced_shadows = memnew(RendererRD::RaytracedShadows);
+		raytraced_shadows = memnew(RendererRD::RaytracedShadows(*raytracing_materials));
 	}
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	mfx_temporal_effect = memnew(RendererRD::MFXTemporalEffect);

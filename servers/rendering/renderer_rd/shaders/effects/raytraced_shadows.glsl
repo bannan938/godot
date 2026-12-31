@@ -5,6 +5,9 @@
 #VERSION_DEFINES
 
 #extension GL_EXT_ray_query : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
 
 // Shadows of directional lights from hardware raytracing.
 // Each pixel sends rays from its surface towards each light. A light with a size gets rays to random points on its
@@ -61,7 +64,7 @@ layout(set = 0, binding = 6, std140) uniform Params {
 }
 params;
 
-// Set 1 is kept free for the materials of surfaces with alpha scissor.
+#include "../raytracing_alpha_inc.glsl"
 
 #define M_TAU 6.28318530718
 
@@ -89,8 +92,10 @@ float trace_visibility(vec3 p_origin, vec3 p_direction, float p_length) {
 	rayQueryEXT ray_query;
 	rayQueryInitializeEXT(ray_query, tlas, gl_RayFlagsNoneEXT | gl_RayFlagsTerminateOnFirstHitEXT, CULL_MASK_SHADOW_CASTERS, p_origin, 0.0, p_direction, p_length);
 	while (rayQueryProceedEXT(ray_query)) {
-		// Only surfaces that are not opaque come here. This is the place to test their alpha and to confirm the
-		// hit if they are solid at this point. Until then they cast no shadow.
+		// Only surfaces that are not opaque come here. They cast a shadow where their material is solid.
+		if (ray_candidate_is_solid(ray_query)) {
+			rayQueryConfirmIntersectionEXT(ray_query);
+		}
 	}
 	return rayQueryGetIntersectionTypeEXT(ray_query, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
 }

@@ -40,7 +40,7 @@ using namespace RendererRD;
 // More frames give less noise in soft shadows, but the shadows of moving objects follow them later.
 static const float HISTORY_MAX_FRAMES = 8.0;
 
-RaytracedShadows::RaytracedShadows() {
+RaytracedShadows::RaytracedShadows(const RaytracingMaterials &p_materials) {
 	RD::SamplerState sampler;
 	sampler.mag_filter = RD::SAMPLER_FILTER_NEAREST;
 	sampler.min_filter = RD::SAMPLER_FILTER_NEAREST;
@@ -50,9 +50,11 @@ RaytracedShadows::RaytracedShadows() {
 	sampler.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
 	nearest_sampler = RD::get_singleton()->sampler_create(sampler);
 
-	trace_shader.initialize({ "" });
+	trace_shader.initialize({ "", p_materials.get_shader_defines() });
 	trace_shader_version = trace_shader.version_create();
-	trace_pipeline.create_compute_pipeline(trace_shader.version_get_shader(trace_shader_version, 0));
+	for (int i = 0; i < TRACE_MODE_MAX; i++) {
+		trace_pipelines[i].create_compute_pipeline(trace_shader.version_get_shader(trace_shader_version, i));
+	}
 	trace_params_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(TraceParams));
 
 	Vector<String> filter_modes;
@@ -66,7 +68,9 @@ RaytracedShadows::RaytracedShadows() {
 }
 
 RaytracedShadows::~RaytracedShadows() {
-	trace_pipeline.free();
+	for (int i = 0; i < TRACE_MODE_MAX; i++) {
+		trace_pipelines[i].free();
+	}
 	for (int i = 0; i < FILTER_MODE_MAX; i++) {
 		filter_pipelines[i].free();
 	}
@@ -76,7 +80,7 @@ RaytracedShadows::~RaytracedShadows() {
 	RD::get_singleton()->free_rid(nearest_sampler);
 }
 
-void RaytracedShadows::process(Ref<RenderSceneBuffersRD> p_render_buffers, History &r_history, RID p_tlas, RID p_depth, const Projection &p_projection, const Transform3D &p_cam_transform, const Light *p_lights, uint32_t p_light_count, int p_ray_count) {
+void RaytracedShadows::process(Ref<RenderSceneBuffersRD> p_render_buffers, History &r_history, RID p_tlas, RaytracingMaterials &p_materials, RID p_depth, const Projection &p_projection, const Transform3D &p_cam_transform, const Light *p_lights, uint32_t p_light_count, int p_ray_count) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 	ERR_FAIL_COND(p_light_count == 0 || p_light_count > MAX_LIGHTS);
@@ -158,8 +162,9 @@ void RaytracedShadows::process(Ref<RenderSceneBuffersRD> p_render_buffers, Histo
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 
 	{
-		RID shader = trace_shader.version_get_shader(trace_shader_version, 0);
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, trace_pipeline.get_rid());
+		const TraceMode mode = p_materials.has_surfaces() ? TRACE_MODE_ALPHA : TRACE_MODE_OPAQUE;
+		RID shader = trace_shader.version_get_shader(trace_shader_version, mode);
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, trace_pipelines[mode].get_rid());
 
 		RD::Uniform u_tlas(RD::UNIFORM_TYPE_ACCELERATION_STRUCTURE, 0, p_tlas);
 		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, p_depth }));
@@ -169,6 +174,9 @@ void RaytracedShadows::process(Ref<RenderSceneBuffersRD> p_render_buffers, Histo
 		RD::Uniform u_dest_surface(RD::UNIFORM_TYPE_IMAGE, 5, surface);
 		RD::Uniform u_params(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 6, trace_params_buffer);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_tlas, u_depth, u_history, u_history_surface, u_dest, u_dest_surface, u_params), 0);
+		if (mode == TRACE_MODE_ALPHA) {
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, p_materials.get_uniform_set(shader), RaytracingMaterials::UNIFORM_SET);
+		}
 
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, size.x, size.y, 1);
 	}
