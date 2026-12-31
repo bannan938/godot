@@ -77,15 +77,11 @@ public:
 
 private:
 	enum TraceMode {
-		TRACE_MODE_OPAQUE,
-		TRACE_MODE_ALPHA, // Some surfaces have holes cut by their material.
+		TRACE_MODE_SOFT,
+		TRACE_MODE_HARD, // No light has a size. The mask is written without history and filter.
+		TRACE_MODE_SOFT_ALPHA, // As above, where some surfaces have holes cut by their material.
+		TRACE_MODE_HARD_ALPHA,
 		TRACE_MODE_MAX,
-	};
-
-	enum FilterMode {
-		FILTER_MODE_INTERMEDIATE,
-		FILTER_MODE_FINAL,
-		FILTER_MODE_MAX,
 	};
 
 	struct LightParams {
@@ -130,7 +126,7 @@ private:
 
 	RaytracedShadowsFilterShaderRD filter_shader;
 	RID filter_shader_version;
-	PipelineDeferredRD filter_pipelines[FILTER_MODE_MAX];
+	PipelineDeferredRD filter_pipeline;
 
 	RID nearest_sampler;
 

@@ -6,6 +6,7 @@
 
 // Removes the noise that is left in raytraced soft shadows, without blurring over the edges of surfaces.
 // It runs twice, first along X and then along Y. The second run writes the shadow mask that the scene shader reads.
+// 8 bits are enough between the runs, as the mask has no more.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -14,11 +15,7 @@ layout(set = 0, binding = 0) uniform sampler2D source_visibility;
 // r: distance to the camera (negative: no surface).
 layout(set = 0, binding = 1) uniform sampler2D source_surface;
 
-#ifdef MODE_FINAL
 layout(rgba8, set = 1, binding = 0) uniform restrict writeonly image2D dest_image;
-#else
-layout(rgba16f, set = 1, binding = 0) uniform restrict writeonly image2D dest_image;
-#endif
 
 layout(push_constant, std430) uniform Params {
 	ivec2 screen_size;
