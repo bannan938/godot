@@ -1162,6 +1162,12 @@ public:
 		Frustum raytracing_shadow_frustum;
 	} cull;
 
+	// The planes of a camera frustum, moved so that it also holds what is within p_range of it.
+	static Vector<Plane> raytracing_get_frustum_planes(const Vector<Plane> &p_camera_planes, real_t p_range);
+	// The planes of a camera frustum, moved so that it also holds what is within p_range of it in one of the given directions.
+	// The directions must be normalized. The result is a little larger than the swept frustum.
+	static Vector<Plane> raytracing_get_swept_frustum_planes(const Vector<Plane> &p_camera_planes, const Vector<Vector3> &p_directions, real_t p_range);
+
 	static bool _directional_shadow_cascade_covers(const Cull::Shadow::Cascade &p_cascade, const Basis &p_light_basis, real_t p_texture_size, const Vector3 *p_endpoints);
 
 	struct VisibilityCullData {

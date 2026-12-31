@@ -3439,6 +3439,29 @@ void RendererSceneCull::_scene_particles_set_view_axis(RID p_particles, const Ve
 	RSG::particles_storage->particles_set_view_axis(p_particles, p_axis, p_up_axis);
 }
 
+Vector<Plane> RendererSceneCull::raytracing_get_frustum_planes(const Vector<Plane> &p_camera_planes, real_t p_range) {
+	// The planes face outwards.
+	Vector<Plane> planes = p_camera_planes;
+	for (Plane &plane : planes) {
+		plane.d += p_range;
+	}
+	return planes;
+}
+
+Vector<Plane> RendererSceneCull::raytracing_get_swept_frustum_planes(const Vector<Plane> &p_camera_planes, const Vector<Vector3> &p_directions, real_t p_range) {
+	// A plane that faces a direction moves by the part of the range that goes along its normal. The other planes stay.
+	// One frustum is used for all directions, so each plane moves by the largest of them.
+	Vector<Plane> planes = p_camera_planes;
+	for (Plane &plane : planes) {
+		real_t facing = 0.0;
+		for (const Vector3 &direction : p_directions) {
+			facing = MAX(facing, plane.normal.dot(direction));
+		}
+		plane.d += facing * p_range;
+	}
+	return planes;
+}
+
 void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows, RenderingServerTypes::RenderInfo *r_render_info) {
 	Instance *render_reflection_probe = instance_owner.get_or_null(p_reflection_probe); //if null, not rendering to it
 
@@ -3503,11 +3526,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	if (p_reflection_probe.is_null()) {
 		const float raytracing_range = scene_render->raytracing_get_range(p_render_buffers, p_environment);
 		if (raytracing_range > 0.0) {
-			Vector<Plane> raytracing_planes = planes;
-			for (Plane &plane : raytracing_planes) {
-				plane.d += raytracing_range;
-			}
-			cull.raytracing_visible_frustum = Frustum(raytracing_planes);
+			cull.raytracing_visible_frustum = Frustum(raytracing_get_frustum_planes(planes, raytracing_range));
 			cull.raytracing_visible_enabled = true;
 		}
 		raytracing_shadow_range = scene_render->raytracing_get_directional_shadow_range(p_render_buffers);
@@ -3564,16 +3583,11 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 		if (raytracing_shadow_range > 0.0 && lights_with_shadow.size() > 0) {
 			// What a ray from a visible surface towards a light can hit is inside the camera frustum, swept towards that light.
-			// Moving the planes that face a light is a little larger than that, and it is one frustum for all lights.
-			Vector<Plane> raytracing_planes = planes;
-			for (Plane &plane : raytracing_planes) {
-				real_t facing = 0.0;
-				for (const Instance *light : lights_with_shadow) {
-					facing = MAX(facing, plane.normal.dot(light->transform.basis.get_column(Vector3::AXIS_Z).normalized()));
-				}
-				plane.d += facing * raytracing_shadow_range;
+			Vector<Vector3> directions_to_lights;
+			for (const Instance *light : lights_with_shadow) {
+				directions_to_lights.push_back(light->transform.basis.get_column(Vector3::AXIS_Z).normalized());
 			}
-			cull.raytracing_shadow_frustum = Frustum(raytracing_planes);
+			cull.raytracing_shadow_frustum = Frustum(raytracing_get_swept_frustum_planes(planes, directions_to_lights, raytracing_shadow_range));
 			cull.raytracing_shadow_enabled = true;
 		}
 	}
