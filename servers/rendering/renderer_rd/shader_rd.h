@@ -83,6 +83,8 @@ private:
 		Vector<CharString> custom_defines;
 		Vector<WorkerThreadPool::GroupID> group_compilation_tasks;
 		Vector<bool> group_loaded_from_cache;
+		// The number of variants of each group that a compilation task has not finished yet.
+		Vector<uint32_t> group_variants_left;
 
 		Vector<Vector<uint8_t>> variant_data;
 		Vector<RID> variants;
@@ -100,6 +102,7 @@ private:
 
 	// Vector will have the size of SHADER_STAGE_MAX and unused stages will have empty strings.
 	void _compile_variant(uint32_t p_variant, CompileData p_data);
+	void _compile_variant_and_save(uint32_t p_variant, CompileData p_data);
 
 	void _initialize_version(Version *p_version);
 	void _clear_version(Version *p_version);
