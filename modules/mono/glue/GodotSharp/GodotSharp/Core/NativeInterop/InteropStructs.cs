@@ -609,10 +609,26 @@ namespace Godot.NativeInterop
 
 #pragma warning disable CS8981 // The type name only contains lower-cased ascii characters
         [StructLayout(LayoutKind.Sequential)]
-        internal struct movable
+        internal struct movable : IEquatable<movable>
 #pragma warning restore CS8981
         {
             private IntPtr _data;
+
+            // Used as a dictionary key. Without these the default comparer boxes the value for every lookup.
+            public readonly bool Equals(movable other)
+            {
+                return _data == other._data;
+            }
+
+            public override readonly bool Equals(object obj)
+            {
+                return obj is movable other && Equals(other);
+            }
+
+            public override readonly int GetHashCode()
+            {
+                return _data.GetHashCode();
+            }
 
             public static unsafe explicit operator movable(in godot_string_name value)
                 => *(movable*)CustomUnsafe.AsPointer(ref CustomUnsafe.AsRef(value));
