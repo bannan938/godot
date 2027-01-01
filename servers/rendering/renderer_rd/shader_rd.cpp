@@ -735,7 +735,8 @@ void ShaderRD::_save_to_cache(Version *p_version, int p_group) {
 	String api_safe_name = String(RD::get_singleton()->get_device_api_name()).validate_filename().to_lower();
 	const String &path = _get_cache_file_path(p_version, p_group, api_safe_name, true);
 	// The file gets its name when it is complete, so that another process never loads a part of it.
-	const String temp_path = path + "." + itos(OS::get_singleton()->get_process_id()) + ".tmp";
+	// Two versions with the same code have the same path, and two threads can save them at the same time.
+	const String temp_path = vformat("%s.%d.%d.tmp", path, OS::get_singleton()->get_process_id(), Thread::get_caller_id());
 	{
 		Ref<FileAccess> f = FileAccess::open(temp_path, FileAccess::WRITE);
 		ERR_FAIL_COND(f.is_null());
