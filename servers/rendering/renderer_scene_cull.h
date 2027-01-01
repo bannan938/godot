@@ -1437,6 +1437,7 @@ public:
 	/* Render Buffers */
 
 	PASS0R(Ref<RenderSceneBuffers>, render_buffers_create)
+	PASS1RC(String, render_buffers_get_fsr_version, const Ref<RenderSceneBuffers> &)
 	PASS1(gi_set_use_half_resolution, bool)
 
 	/* Misc */

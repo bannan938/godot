@@ -343,6 +343,7 @@ public:
 	/* Render Buffers */
 
 	virtual Ref<RenderSceneBuffers> render_buffers_create() = 0;
+	virtual String render_buffers_get_fsr_version(const Ref<RenderSceneBuffers> &p_render_buffers) const = 0;
 
 	virtual void gi_set_use_half_resolution(bool p_enable) = 0;
 

@@ -2875,6 +2875,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("viewport_set_scaling_3d_dynamic_target_gpu_time", "viewport", "time"), &RenderingServer::viewport_set_scaling_3d_dynamic_target_gpu_time);
 	ClassDB::bind_method(D_METHOD("viewport_set_scaling_3d_dynamic_min_scale", "viewport", "min_scale"), &RenderingServer::viewport_set_scaling_3d_dynamic_min_scale);
 	ClassDB::bind_method(D_METHOD("viewport_get_scaling_3d_dynamic_scale", "viewport"), &RenderingServer::viewport_get_scaling_3d_dynamic_scale);
+	ClassDB::bind_method(D_METHOD("viewport_get_scaling_3d_fsr_version", "viewport"), &RenderingServer::viewport_get_scaling_3d_fsr_version);
 	ClassDB::bind_method(D_METHOD("viewport_set_fsr_sharpness", "viewport", "sharpness"), &RenderingServer::viewport_set_fsr_sharpness);
 	ClassDB::bind_method(D_METHOD("viewport_set_texture_mipmap_bias", "viewport", "mipmap_bias"), &RenderingServer::viewport_set_texture_mipmap_bias);
 	ClassDB::bind_method(D_METHOD("viewport_set_anisotropic_filtering_level", "viewport", "anisotropic_filtering_level"), &RenderingServer::viewport_set_anisotropic_filtering_level);

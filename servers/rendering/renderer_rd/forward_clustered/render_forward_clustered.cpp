@@ -1676,6 +1676,26 @@ void RenderForwardClustered::_process_ssao(Ref<RenderSceneBuffersRD> p_render_bu
 	}
 }
 
+String RenderForwardClustered::render_buffers_get_fsr_version(const Ref<RenderSceneBuffers> &p_render_buffers) const {
+	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
+	if (rb.is_null() || !rb->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED)) {
+		return String();
+	}
+
+	// The contexts show what is used, which can differ from the scaling mode.
+	// They are created when the first frame is drawn, so there is no version before that.
+	Ref<RenderBufferDataForwardClustered> rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+#ifdef FSR4_ENABLED
+	if (rb_data->get_fsr4_context() != nullptr) {
+		return fsr4_effect->get_version(rb_data->get_fsr4_context());
+	}
+#endif
+	if (rb_data->get_fsr2_context() != nullptr) {
+		return vformat("%d.%d.%d", FFX_FSR2_VERSION_MAJOR, FFX_FSR2_VERSION_MINOR, FFX_FSR2_VERSION_PATCH);
+	}
+	return String();
+}
+
 /* Hardware raytracing */
 
 bool RenderForwardClustered::_raytraced_ao_is_used(const Ref<RenderSceneBuffersRD> &p_render_buffers, RID p_environment) const {

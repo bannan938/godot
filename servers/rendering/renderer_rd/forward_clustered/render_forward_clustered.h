@@ -934,6 +934,8 @@ protected:
 	virtual RID _render_buffers_get_normal_texture(Ref<RenderSceneBuffersRD> p_render_buffers) override;
 	virtual RID _render_buffers_get_velocity_texture(Ref<RenderSceneBuffersRD> p_render_buffers) override;
 
+	virtual String render_buffers_get_fsr_version(const Ref<RenderSceneBuffers> &p_render_buffers) const override;
+
 	virtual float raytracing_get_range(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment) override;
 	virtual float raytracing_get_directional_shadow_range(const Ref<RenderSceneBuffers> &p_render_buffers) override;
 	virtual void raytracing_set_instances(const PagedArray<RenderGeometryInstance *> *p_instances) override;

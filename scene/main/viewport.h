@@ -625,6 +625,8 @@ public:
 
 	float get_scaling_3d_dynamic_scale() const;
 
+	String get_scaling_3d_fsr_version() const;
+
 	void set_fsr_sharpness(float p_fsr_sharpness);
 	float get_fsr_sharpness() const;
 
