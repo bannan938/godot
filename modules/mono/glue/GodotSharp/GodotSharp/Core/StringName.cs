@@ -17,7 +17,7 @@ namespace Godot
     {
         internal godot_string_name.movable NativeValue;
 
-        private WeakReference<IDisposable>? _weakReferenceToSelf;
+        private int _trackerToken;
 
         ~StringName()
         {
@@ -44,16 +44,13 @@ namespace Godot
             NativeValue = default;
             self.Dispose();
 
-            if (_weakReferenceToSelf != null)
-            {
-                DisposablesTracker.UnregisterDisposable(_weakReferenceToSelf);
-            }
+            DisposablesTracker.UnregisterDisposable(ref _trackerToken);
         }
 
         private StringName(godot_string_name nativeValueToOwn)
         {
             NativeValue = (godot_string_name.movable)nativeValueToOwn;
-            _weakReferenceToSelf = DisposablesTracker.RegisterDisposable(this);
+            DisposablesTracker.RegisterDisposable(this, ref _trackerToken);
         }
 
         // Explicit name to make it very clear
@@ -76,7 +73,7 @@ namespace Godot
             if (!string.IsNullOrEmpty(name))
             {
                 NativeValue = (godot_string_name.movable)NativeFuncs.godotsharp_string_name_new_from_string(name);
-                _weakReferenceToSelf = DisposablesTracker.RegisterDisposable(this);
+                DisposablesTracker.RegisterDisposable(this, ref _trackerToken);
             }
         }
 
