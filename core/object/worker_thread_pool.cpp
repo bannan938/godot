@@ -744,6 +744,39 @@ void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {
 	{
 		Group *group = *groupp;
 
+		const int *thread_index = thread_ids.getptr(Thread::get_caller_id());
+		if (thread_index && !threads[*thread_index].has_pump_task) {
+			// A pool thread runs one task of the group itself before it sleeps. Otherwise, when every pool thread
+			// waits for a group of its own, no thread is left to run them. One task is enough, since it takes elements
+			// until none is left: the remaining ones are then already being run by other threads.
+			// A thread with a pump task is left out, because running a task clears that state.
+			Task *task_to_process = nullptr;
+			{
+				MutexLock task_lock(task_mutex);
+				for (SelfList<Task> *E = task_queue.first(); E; E = E->next()) {
+					if (E->self()->group == group) {
+						task_to_process = E->self();
+						task_queue.remove(E);
+						break;
+					}
+				}
+				if (!task_to_process) {
+					for (SelfList<Task> *E = low_priority_task_queue.first(); E; E = E->next()) {
+						if (E->self()->group == group) {
+							task_to_process = E->self();
+							low_priority_task_queue.remove(E);
+							// The task skips the promotion, so it has to be counted here.
+							low_priority_threads_used++;
+							break;
+						}
+					}
+				}
+			}
+			if (task_to_process) {
+				_process_task(task_to_process);
+			}
+		}
+
 		if (this == singleton) {
 			_unlock_unlockable_mutexes();
 		}
