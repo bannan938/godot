@@ -115,6 +115,10 @@ struct Mesh {
 		// As bone AABBs are saved in Mesh space, but bones animation is in Skeleton space.
 		Transform3D mesh_to_skeleton_xform;
 
+		// The bone AABBs in Skeleton space and the transform back, stored for the runtime bone AABBs compute.
+		Vector<AABB> bone_aabbs_in_skeleton;
+		Transform3D skeleton_to_mesh_xform;
+
 		Vector4 uv_scale;
 
 		struct BlendShape {

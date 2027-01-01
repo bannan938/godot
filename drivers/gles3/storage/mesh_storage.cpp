@@ -358,6 +358,15 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	s->bone_aabbs = new_surface.bone_aabbs; //only really useful for returning them.
 	s->mesh_to_skeleton_xform = p_surface.mesh_to_skeleton_xform;
 
+	if (s->bone_aabbs.size()) {
+		// These do not depend on the pose of a skeleton, so they are computed once here.
+		s->skeleton_to_mesh_xform = s->mesh_to_skeleton_xform.affine_inverse();
+		s->bone_aabbs_in_skeleton.resize(s->bone_aabbs.size());
+		for (int i = 0; i < s->bone_aabbs.size(); i++) {
+			s->bone_aabbs_in_skeleton.write[i] = s->mesh_to_skeleton_xform.xform(s->bone_aabbs[i]);
+		}
+	}
+
 	s->uv_scale = new_surface.uv_scale;
 
 	if (new_surface.skin_data.size() || mesh->blend_shape_count > 0) {
@@ -717,6 +726,7 @@ AABB MeshStorage::mesh_get_aabb(RID p_mesh, RID p_skeleton) {
 		if ((surface.format & RSE::ARRAY_FORMAT_BONES) && surface.bone_aabbs.size()) {
 			int bs = surface.bone_aabbs.size();
 			const AABB *skbones = surface.bone_aabbs.ptr();
+			const AABB *skbones_in_skeleton = surface.bone_aabbs_in_skeleton.ptr();
 
 			int sbs = skeleton->size;
 			ERR_CONTINUE(bs > sbs);
@@ -742,9 +752,8 @@ AABB MeshStorage::mesh_get_aabb(RID p_mesh, RID p_skeleton) {
 					mtx.basis.rows[1][1] = dataptr[5];
 					mtx.origin.y = dataptr[7];
 
-					// Transform bounds to skeleton's space before applying animation data.
-					AABB baabb = surface.mesh_to_skeleton_xform.xform(skbones[j]);
-					baabb = mtx.xform(baabb);
+					// The bounds are in skeleton's space already, as the animation data is.
+					AABB baabb = mtx.xform(skbones_in_skeleton[j]);
 
 					if (!found_bone_aabb) {
 						laabb = baabb;
@@ -776,9 +785,8 @@ AABB MeshStorage::mesh_get_aabb(RID p_mesh, RID p_skeleton) {
 					mtx.basis.rows[2][2] = dataptr[10];
 					mtx.origin.z = dataptr[11];
 
-					// Transform bounds to skeleton's space before applying animation data.
-					AABB baabb = surface.mesh_to_skeleton_xform.xform(skbones[j]);
-					baabb = mtx.xform(baabb);
+					// The bounds are in skeleton's space already, as the animation data is.
+					AABB baabb = mtx.xform(skbones_in_skeleton[j]);
 
 					if (!found_bone_aabb) {
 						laabb = baabb;
@@ -791,7 +799,7 @@ AABB MeshStorage::mesh_get_aabb(RID p_mesh, RID p_skeleton) {
 
 			if (found_bone_aabb) {
 				// Transform skeleton bounds back to mesh's space if any animated AABB applied.
-				laabb = surface.mesh_to_skeleton_xform.affine_inverse().xform(laabb);
+				laabb = surface.skeleton_to_mesh_xform.xform(laabb);
 			}
 
 			if (laabb.size == Vector3()) {
