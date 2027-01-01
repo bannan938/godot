@@ -344,10 +344,21 @@ Error DirAccessWindows::rename(String p_path, String p_new_path) {
 		return MoveFileW((LPCWSTR)tmpfile_utf16.get_data(), (LPCWSTR)(new_path.utf16().get_data())) != 0 ? OK : FAILED;
 
 	} else {
-		if (file_exists(new_path)) {
-			if (remove(new_path) != OK) {
+		// Replace an existing file in one step. Removing it first would lose it if the move fails.
+		for (int i = 0; i < 3; i++) {
+			if (MoveFileExW((LPCWSTR)(path.utf16().get_data()), (LPCWSTR)(new_path.utf16().get_data()), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED) != 0) {
+				return OK;
+			}
+			if (!file_exists(new_path) || !(file_exists(path) || dir_exists(path))) {
 				return FAILED;
 			}
+			// Another process may just be replacing the same file, so try again.
+			Sleep(1);
+		}
+
+		// A file that stays open elsewhere can't be replaced, but it can sometimes be removed.
+		if (remove(new_path) != OK) {
+			return FAILED;
 		}
 
 		return MoveFileW((LPCWSTR)(path.utf16().get_data()), (LPCWSTR)(new_path.utf16().get_data())) != 0 ? OK : FAILED;
