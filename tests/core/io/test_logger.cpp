@@ -37,6 +37,7 @@ TEST_FORCE_LINK(test_logger)
 #include "core/io/file_access.h"
 #include "core/io/logger.h"
 #include "core/os/os.h"
+#include "tests/test_utils.h"
 
 namespace TestLogger {
 
@@ -75,6 +76,23 @@ TEST_CASE("[Logger][RotatedFileLogger] Creates the first log file and logs on it
 	CHECK_EQ(log->get_as_text(), waiting_for_godot);
 
 	cleanup_logs();
+}
+
+TEST_CASE("[Logger][RotatedFileLogger] Creates the folder of a log file with a relative path") {
+	const String folder = TestUtils::get_temp_path("relative_log");
+	const String path = DirAccess::create(DirAccess::ACCESS_FILESYSTEM)->get_current_dir().path_to(folder).path_join("godot.log");
+	DirAccess::remove_absolute(folder.path_join("godot.log"));
+	DirAccess::remove_absolute(folder);
+
+	{
+		RotatedFileLogger logger(path);
+		logger.logf("%s", "Waiting for Godot");
+	}
+
+	CHECK(FileAccess::get_file_as_string(folder.path_join("godot.log")) == "Waiting for Godot");
+
+	DirAccess::remove_absolute(folder.path_join("godot.log"));
+	DirAccess::remove_absolute(folder);
 }
 
 void get_log_files(Vector<String> &log_files) {
