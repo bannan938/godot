@@ -3009,7 +3009,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 	}
 
-	if (scene_state.used_depth_texture || global_surface_data.depth_texture_used) {
+	// With MSAA the resolved depth is not an attachment of any pass, so shaders read it without a copy.
+	if (!use_msaa && (scene_state.used_depth_texture || global_surface_data.depth_texture_used)) {
 		RENDER_TIMESTAMP("Copy Depth Texture");
 
 		_render_buffers_ensure_depth_texture(p_render_data);
@@ -4305,7 +4306,9 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		u.binding = 24;
 		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID texture;
-		if (rb.is_valid() && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH)) {
+		if (rb.is_valid() && rb->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED && rb->has_depth_texture()) {
+			texture = rb->get_depth_texture();
+		} else if (rb.is_valid() && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH)) {
 			texture = rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH);
 		} else {
 			texture = texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_DEPTH : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH);
