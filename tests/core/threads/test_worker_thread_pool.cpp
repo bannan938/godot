@@ -181,6 +181,79 @@ TEST_CASE("[WorkerThreadPool] Wake idle threads when exiting languages with queu
 	CHECK_MESSAGE(!data.timed_out.is_set(), "All worker threads should report idle without an additional task notification.");
 }
 
+struct GroupWaitTestData {
+	WorkerThreadPool *pool = nullptr;
+	int thread_count = 0;
+	bool high_priority_groups = false;
+	SafeNumeric<int> started;
+	SafeNumeric<int> elements_run;
+};
+
+static void static_group_wait_element(void *p_userdata, uint32_t p_index) {
+	GroupWaitTestData *data = (GroupWaitTestData *)p_userdata;
+	data->elements_run.increment();
+}
+
+static void static_group_wait_task(void *p_userdata) {
+	GroupWaitTestData *data = (GroupWaitTestData *)p_userdata;
+	data->started.increment();
+	// Wait until every thread of the pool runs one of these tasks.
+	while (data->started.get() < data->thread_count) {
+		OS::get_singleton()->delay_usec(100);
+	}
+	WorkerThreadPool::GroupID group = data->pool->add_native_group_task(static_group_wait_element, data, 8, -1, data->high_priority_groups);
+	data->pool->wait_for_group_task_completion(group);
+}
+
+TEST_CASE("[WorkerThreadPool] Wait for a group in every thread of the pool") {
+	for (int i = 0; i < 2; i++) {
+		const int thread_count = 4;
+		// Both are leaked if the pool gets stuck, since its threads can't be stopped then.
+		WorkerThreadPool *pool = memnew(WorkerThreadPool(false));
+		pool->init(thread_count, 0.3);
+		GroupWaitTestData *data = memnew(GroupWaitTestData);
+		data->pool = pool;
+		data->thread_count = thread_count;
+		data->high_priority_groups = i == 0;
+
+		WorkerThreadPool::TaskID tasks[thread_count];
+		for (int j = 0; j < thread_count; j++) {
+			tasks[j] = pool->add_native_task(static_group_wait_task, data, true);
+		}
+
+		bool all_completed = false;
+		uint64_t deadline = OS::get_singleton()->get_ticks_msec() + 10000;
+		while (!all_completed && OS::get_singleton()->get_ticks_msec() < deadline) {
+			OS::get_singleton()->delay_usec(1000);
+			all_completed = true;
+			for (int j = 0; j < thread_count; j++) {
+				all_completed = all_completed && pool->is_task_completed(tasks[j]);
+			}
+		}
+
+		CHECK_MESSAGE(all_completed, "Threads waiting for their groups should run them when no other thread can.");
+		if (!all_completed) {
+			break;
+		}
+		for (int j = 0; j < thread_count; j++) {
+			pool->wait_for_task_completion(tasks[j]);
+		}
+		CHECK(data->elements_run.get() == thread_count * 8);
+
+		// Low-priority tasks have to run as before afterwards.
+		WorkerThreadPool::TaskID low_priority_tasks[thread_count];
+		for (int j = 0; j < thread_count; j++) {
+			low_priority_tasks[j] = pool->add_native_task(static_noop_task, nullptr, false);
+		}
+		for (int j = 0; j < thread_count; j++) {
+			pool->wait_for_task_completion(low_priority_tasks[j]);
+		}
+
+		memdelete(pool);
+		memdelete(data);
+	}
+}
+
 TEST_CASE("[WorkerThreadPool] Run a yielding daemon as the only hope for other tasks to run") {
 	exit.clear();
 	counter.clear();
