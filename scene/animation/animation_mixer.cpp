@@ -1516,7 +1516,13 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 							continue;
 						}
 						rot = post_process_key_value(a, i, rot, t->object_id, t->bone_idx);
-						t->rot = Animation::interpolate_via_rest(t->rot, rot, blend, t->init_rot);
+						if (blend == 1.0 && t->rot == t->init_rot) {
+							// Blending from the initial rotation with the full weight gives the rotation itself,
+							// with the sign that is on the side of the initial rotation.
+							t->rot = (t->init_rot.dot(rot) < 0.0 ? -rot : rot).normalized();
+						} else {
+							t->rot = Animation::interpolate_via_rest(t->rot, rot, blend, t->init_rot);
+						}
 					}
 #endif // _3D_DISABLED
 				} break;
