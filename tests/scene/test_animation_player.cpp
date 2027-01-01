@@ -33,7 +33,13 @@
 TEST_FORCE_LINK(test_animation_player)
 
 #include "scene/animation/animation_player.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "scene/resources/animation.h"
+
+#ifndef _3D_DISABLED
+#include "scene/3d/skeleton_3d.h"
+#endif // _3D_DISABLED
 
 namespace TestAnimationPlayer {
 
@@ -61,5 +67,45 @@ TEST_CASE("[AnimationPlayer] get & set blend_time") {
 	CHECK(animation_player->get_blend_time(anim1, anim2) == doctest::Approx(4.0f));
 	memdelete(animation_player);
 }
+
+#ifndef _3D_DISABLED
+TEST_CASE("[SceneTree][AnimationPlayer] A single animation gives a bone the rotation of its track") {
+	Skeleton3D *skeleton = memnew(Skeleton3D);
+	skeleton->set_name("Skeleton3D");
+	skeleton->add_bone("bone");
+	skeleton->set_bone_rest(0, Transform3D(Basis(Quaternion::from_euler(Vector3(0.3, -0.8, 1.1)))));
+	SceneTree::get_singleton()->get_root()->add_child(skeleton);
+
+	const Ref<Animation> animation = memnew(Animation);
+	animation->set_length(1.0);
+	int track = animation->add_track(Animation::TYPE_ROTATION_3D);
+	animation->track_set_path(track, NodePath(String(skeleton->get_name()) + ":bone"));
+	animation->rotation_track_insert_key(track, 0.0, Quaternion::from_euler(Vector3(0.0, 1.0, 2.0)));
+	// The second key is more than half a turn away from the rest.
+	animation->rotation_track_insert_key(track, 1.0, Quaternion::from_euler(Vector3(-2.5, 2.0, -1.0)));
+	const Ref<AnimationLibrary> animation_library = memnew(AnimationLibrary);
+	animation_library->add_animation("turn", animation);
+
+	AnimationPlayer *animation_player = memnew(AnimationPlayer);
+	SceneTree::get_singleton()->get_root()->add_child(animation_player);
+	animation_player->add_animation_library("", animation_library);
+	animation_player->play("turn");
+
+	double time = 0.0;
+	const double steps[4] = { 0.0, 0.25, 0.5, 0.25 };
+	for (int i = 0; i < 4; i++) {
+		animation_player->advance(steps[i]);
+		time += steps[i];
+		Quaternion expected;
+		CHECK(animation->try_rotation_track_interpolate(track, time, &expected) == OK);
+		const Quaternion rotation = skeleton->get_bone_pose_rotation(0);
+		CHECK(rotation.is_normalized());
+		CHECK(Basis(rotation).is_equal_approx(Basis(expected)));
+	}
+
+	memdelete(animation_player);
+	memdelete(skeleton);
+}
+#endif // _3D_DISABLED
 
 } // namespace TestAnimationPlayer
