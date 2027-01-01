@@ -73,16 +73,27 @@ vec4 weighted_filter_dir(vec2 dir, vec2 uv, vec2 pixel_size) {
 	dir *= pixel_size;
 	vec4 color = texture(color_texture, uv);
 
-	vec4 accum = color;
-	float total = 1.0;
-
 	float blur_scale = params.blur_size / float(params.blur_steps);
+
+	// Without near blur no blur size is negative, so no sample counts with a larger blur size than the one of this pixel,
+	// and a sample that is further away than that gets no weight. Such samples are not read.
+	int steps = params.blur_steps;
+	if (!params.blur_near_active) {
+		steps = int(ceil(min((color.a - DEPTH_GAP + 0.5) / blur_scale, float(params.blur_steps + 1)))) - 1;
+		if (steps <= 0) {
+			return color;
+		}
+	}
+
+	// A sample without weight counts as the color of this pixel.
+	float total = float(1 + 2 * (params.blur_steps - steps));
+	vec4 accum = color * total;
 
 	if (params.use_jitter) {
 		uv += dir * (hash12n(uv + params.jitter_seed) - 0.5);
 	}
 
-	for (int i = -params.blur_steps; i <= params.blur_steps; i++) {
+	for (int i = -steps; i <= steps; i++) {
 		if (i == 0) {
 			continue;
 		}
@@ -190,7 +201,14 @@ void main() {
 	float accum = 1.0;
 	float radius = params.blur_scale;
 
-	for (float ang = 0.0; radius < params.blur_size; ang += GOLDEN_ANGLE) {
+	// Without near blur no blur size is negative, so a sample counts with at most twice the blur size of this pixel,
+	// and a sample that is further away than that gets no weight and leaves the result as it is. Such samples are not read.
+	float max_radius = params.blur_size;
+	if (!params.blur_near_active) {
+		max_radius = min(max_radius, initial_blur * 2.0 + 0.5);
+	}
+
+	for (float ang = 0.0; radius < max_radius; ang += GOLDEN_ANGLE) {
 		vec2 suv = uv + vec2(cos(ang), sin(ang)) * pixel_size * radius;
 		vec4 sample_color = texture(color_texture, suv);
 		float sample_size = abs(sample_color.a);
