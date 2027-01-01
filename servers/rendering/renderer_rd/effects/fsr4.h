@@ -89,6 +89,7 @@ public:
 	bool is_available() const { return available; }
 	FSR4Context *create_context(Size2i p_max_internal_size, Size2i p_target_size, bool p_dynamic_resolution);
 	bool needs_reactive_mask(const FSR4Context *p_context) const; // Only versions before FSR 4 use the mask.
+	String get_version(const FSR4Context *p_context) const; // Of the upscaler that the library chose.
 	void free_context(FSR4Context *p_context);
 	void upscale(const Parameters &p_params);
 

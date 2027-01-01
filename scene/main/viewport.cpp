@@ -5184,6 +5184,11 @@ float Viewport::get_scaling_3d_dynamic_scale() const {
 	return RS::get_singleton()->viewport_get_scaling_3d_dynamic_scale(viewport);
 }
 
+String Viewport::get_scaling_3d_fsr_version() const {
+	ERR_READ_THREAD_GUARD_V(String());
+	return RS::get_singleton()->viewport_get_scaling_3d_fsr_version(viewport);
+}
+
 void Viewport::set_fsr_sharpness(float p_fsr_sharpness) {
 	ERR_MAIN_THREAD_GUARD;
 	if (fsr_sharpness == p_fsr_sharpness) {
@@ -5448,6 +5453,7 @@ void Viewport::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_scaling_3d_dynamic_min_scale"), &Viewport::get_scaling_3d_dynamic_min_scale);
 
 	ClassDB::bind_method(D_METHOD("get_scaling_3d_dynamic_scale"), &Viewport::get_scaling_3d_dynamic_scale);
+	ClassDB::bind_method(D_METHOD("get_scaling_3d_fsr_version"), &Viewport::get_scaling_3d_fsr_version);
 
 	ClassDB::bind_method(D_METHOD("set_fsr_sharpness", "fsr_sharpness"), &Viewport::set_fsr_sharpness);
 	ClassDB::bind_method(D_METHOD("get_fsr_sharpness"), &Viewport::get_fsr_sharpness);

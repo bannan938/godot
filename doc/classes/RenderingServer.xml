@@ -4285,6 +4285,14 @@
 				Returns the 3D scale that the viewport renders with. This is the scale set with [method viewport_set_scaling_3d_scale], unless the viewport chooses the scale itself. See [method viewport_set_scaling_3d_dynamic_target_gpu_time].
 			</description>
 		</method>
+		<method name="viewport_get_scaling_3d_fsr_version" qualifiers="const">
+			<return type="String" />
+			<param index="0" name="viewport" type="RID" />
+			<description>
+				Returns the version of FidelityFX Super Resolution that the viewport renders with, such as [code]"4.1.2"[/code], [code]"3.1.6"[/code] or [code]"2.2.1"[/code]. With [constant VIEWPORT_SCALING_3D_MODE_FSR4], AMD's library chooses the version by the graphics card and the rendering driver, and FSR 2.2 is used if the library can't run. This method tells which one it is, for example to show it in a settings menu.
+				Returns an empty string with other scaling modes, including [constant VIEWPORT_SCALING_3D_MODE_FSR], and until the viewport has been drawn once with the current settings.
+			</description>
+		</method>
 		<method name="viewport_get_texture" qualifiers="const">
 			<return type="RID" />
 			<param index="0" name="viewport" type="RID" />

@@ -1197,6 +1197,13 @@ float RendererViewport::viewport_get_scaling_3d_dynamic_scale(RID p_viewport) co
 	return viewport->scaling_3d_dynamic_automatic ? viewport->scaling_3d_dynamic_control.get_scale() : viewport->scaling_3d_scale;
 }
 
+String RendererViewport::viewport_get_scaling_3d_fsr_version(RID p_viewport) const {
+	const Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL_V(viewport, String());
+
+	return RSG::scene->render_buffers_get_fsr_version(viewport->render_buffers);
+}
+
 void RendererViewport::viewport_set_size(RID p_viewport, int p_width, int p_height, int p_view_count) {
 	ERR_FAIL_COND(p_width < 0 || p_height < 0 || p_view_count < 0);
 

@@ -65,6 +65,7 @@ struct FSR4Context {
 	Size2i target_size;
 	bool reset = true;
 	bool needs_reactive_mask = false;
+	String version;
 
 	// The library requires these to stay valid as long as the context exists.
 	ffxCreateContextDescUpscale upscale_desc = {};
@@ -175,7 +176,8 @@ FSR4Context *FSR4Effect::create_context(Size2i p_max_internal_size, Size2i p_tar
 	ffxQueryGetProviderVersion version = {};
 	version.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
 	if (functions->query(&context->context, &version.header) == FFX_API_RETURN_OK && version.versionName != nullptr) {
-		context->needs_reactive_mask = String(version.versionName).begins_with("3.");
+		context->version = version.versionName;
+		context->needs_reactive_mask = context->version.begins_with("3.");
 		print_verbose(vformat("FSR: Upscaling with version %s, from at most %dx%d to %dx%d.", version.versionName, p_max_internal_size.width, p_max_internal_size.height, p_target_size.width, p_target_size.height));
 	}
 
@@ -184,6 +186,10 @@ FSR4Context *FSR4Effect::create_context(Size2i p_max_internal_size, Size2i p_tar
 
 bool FSR4Effect::needs_reactive_mask(const FSR4Context *p_context) const {
 	return p_context->needs_reactive_mask;
+}
+
+String FSR4Effect::get_version(const FSR4Context *p_context) const {
+	return p_context->version;
 }
 
 void FSR4Effect::free_context(FSR4Context *p_context) {
