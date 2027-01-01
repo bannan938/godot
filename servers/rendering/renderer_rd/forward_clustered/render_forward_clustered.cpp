@@ -1762,9 +1762,13 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 				if (surface_mask == 0) {
 					continue;
 				}
-				// Surfaces with holes made by code, and surfaces that the material moves, don't match their acceleration structure.
+				// Surfaces with holes made by code don't match their acceleration structure.
 				const SceneShaderForwardClustered::ShaderData *shader = surf->shader;
-				if (shader->uses_discard || shader->uses_vertex || shader->uses_position || shader->writes_modelview_or_projection || shader->uses_point_size) {
+				if (shader->uses_discard) {
+					continue;
+				}
+				// Neither do surfaces that the material moves, unless the shader says that rays are to use the mesh as it is.
+				if (!shader->raytracing_vertex_static && (shader->uses_vertex || shader->uses_position || shader->writes_modelview_or_projection || shader->uses_point_size)) {
 					continue;
 				}
 
