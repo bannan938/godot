@@ -108,8 +108,8 @@ public:
 			bool dirty = true;
 			bool supported = false;
 			bool clamp = false;
-			bool has_scissor = false; // Materials with depth pre-pass alpha have no scissor threshold.
-			float scissor_threshold = 0.0;
+			bool has_clip = false; // Alpha scissor or alpha hash. Materials with depth pre-pass alpha have neither.
+			float clip_threshold = 0.0;
 			float albedo_alpha = 1.0;
 			Vector2 uv_scale;
 			Vector2 uv_offset;

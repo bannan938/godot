@@ -1,4 +1,4 @@
-// Lets rays pass through the holes that alpha scissor cuts into a surface.
+// Lets rays pass through the holes that the alpha of a material cuts into a surface.
 // Needs the defines of RendererRD::RaytracingMaterials and these extensions, to be enabled by the shader:
 // GL_EXT_ray_query, GL_EXT_nonuniform_qualifier, GL_EXT_buffer_reference and GL_EXT_buffer_reference_uvec2.
 //

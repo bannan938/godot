@@ -34,17 +34,20 @@
 
 namespace RendererRD {
 
-// What rays need to know about surfaces with holes cut by their material (alpha scissor).
+// What rays need to know about surfaces with holes cut by their material (alpha scissor, alpha hash, depth pre-pass alpha).
 // Rays test the albedo texture where they hit such a surface, see raytracing_alpha_inc.glsl.
 class RaytracingMaterials {
 public:
 	static constexpr uint32_t INVALID_ID = UINT32_MAX;
+	static constexpr uint32_t SOLID_ID = UINT32_MAX - 1;
 	// The uniform set of raytracing_alpha_inc.glsl.
 	static constexpr uint32_t UNIFORM_SET = 1;
 
 private:
 	// The size of the texture array in the shader.
 	static constexpr uint32_t MAX_TEXTURES = 256;
+	// A surface with alpha hash is solid for rays where its alpha is at least this.
+	static constexpr float ALPHA_HASH_THRESHOLD = 0.5f;
 
 	// Must match RaytracingAlphaSurface in raytracing_alpha_inc.glsl.
 	struct AlphaSurface {
@@ -96,10 +99,11 @@ public:
 	// surface that is cut by its material, then end(), all outside of draw, compute and raytracing lists.
 	void begin();
 	// The ID goes into the instance in the acceleration structure, which must not be opaque.
-	// The surface has a hole where its alpha is below the scissor threshold of the material, if p_alpha_scissor,
-	// or below p_alpha_min.
-	// Returns INVALID_ID if the holes of the surface can't be told from its material.
-	uint32_t surface_get_id(void *p_surface, MaterialStorage::MaterialData *p_material, const MaterialStorage::ShaderData *p_shader, bool p_alpha_scissor, float p_alpha_min);
+	// The surface has a hole where its alpha is below the limit that alpha scissor or alpha hash give the material,
+	// if p_alpha_clip, or below p_alpha_min.
+	// Returns INVALID_ID if the holes of the surface can't be told from its material, or if all of it is a hole.
+	// Returns SOLID_ID if the surface has no holes. The instance can be opaque then.
+	uint32_t surface_get_id(void *p_surface, MaterialStorage::MaterialData *p_material, const MaterialStorage::ShaderData *p_shader, bool p_alpha_clip, float p_alpha_min);
 	void end();
 
 	// Whether rays can hit any such surface, which needs the variant with the defines.
