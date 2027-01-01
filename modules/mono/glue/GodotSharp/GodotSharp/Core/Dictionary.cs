@@ -210,32 +210,86 @@ namespace Godot.Collections
         /// <value>The value at the given <paramref name="key"/>.</value>
         public Variant this[Variant key]
         {
+            get => GetValue((godot_variant)key.NativeVar);
+            set => SetValue((godot_variant)key.NativeVar, value);
+        }
+
+        // The overloads for string, StringName and NodePath keys build the key as a native variant
+        // on the stack. Converting the key to a Variant first would allocate a managed object
+        // with a finalizer for every lookup. The type of the key in the dictionary is the same
+        // as with the conversion to Variant.
+
+        /// <inheritdoc cref="this[Variant]"/>
+        public Variant this[string? key]
+        {
             get
             {
-                var self = (godot_dictionary)NativeValue;
-
-                bool found = NativeFuncs.godotsharp_dictionary_try_get_value(ref self,
-                        (godot_variant)key.NativeVar, out godot_variant value).ToBool();
-                GC.KeepAlive(this);
-
-                if (found)
-                {
-                    return Variant.CreateTakingOwnershipOfDisposableValue(value);
-                }
-                else
-                {
-                    throw new KeyNotFoundException();
-                }
+                using godot_variant variantKey = VariantUtils.CreateFromString(key);
+                return GetValue(variantKey);
             }
             set
             {
-                ThrowIfReadOnly();
-
-                var self = (godot_dictionary)NativeValue;
-                NativeFuncs.godotsharp_dictionary_set_value(ref self,
-                    (godot_variant)key.NativeVar, (godot_variant)value.NativeVar);
-                GC.KeepAlive(this);
+                using godot_variant variantKey = VariantUtils.CreateFromString(key);
+                SetValue(variantKey, value);
             }
+        }
+
+        /// <inheritdoc cref="this[Variant]"/>
+        public Variant this[StringName? key]
+        {
+            get
+            {
+                using godot_variant variantKey = VariantUtils.CreateFromStringName(key);
+                return GetValue(variantKey);
+            }
+            set
+            {
+                using godot_variant variantKey = VariantUtils.CreateFromStringName(key);
+                SetValue(variantKey, value);
+            }
+        }
+
+        /// <inheritdoc cref="this[Variant]"/>
+        public Variant this[NodePath? key]
+        {
+            get
+            {
+                using godot_variant variantKey = VariantUtils.CreateFromNodePath(key);
+                return GetValue(variantKey);
+            }
+            set
+            {
+                using godot_variant variantKey = VariantUtils.CreateFromNodePath(key);
+                SetValue(variantKey, value);
+            }
+        }
+
+        private Variant GetValue(scoped in godot_variant key)
+        {
+            var self = (godot_dictionary)NativeValue;
+
+            bool found = NativeFuncs.godotsharp_dictionary_try_get_value(ref self,
+                    key, out godot_variant value).ToBool();
+            GC.KeepAlive(this);
+
+            if (found)
+            {
+                return Variant.CreateTakingOwnershipOfDisposableValue(value);
+            }
+            else
+            {
+                throw new KeyNotFoundException();
+            }
+        }
+
+        private void SetValue(scoped in godot_variant key, Variant value)
+        {
+            ThrowIfReadOnly();
+
+            var self = (godot_dictionary)NativeValue;
+            NativeFuncs.godotsharp_dictionary_set_value(ref self,
+                key, (godot_variant)value.NativeVar);
+            GC.KeepAlive(this);
         }
 
         /// <summary>
@@ -290,8 +344,34 @@ namespace Godot.Collections
         /// <returns>Whether or not this dictionary contains the given key.</returns>
         public bool ContainsKey(Variant key)
         {
+            return ContainsKeyCore((godot_variant)key.NativeVar);
+        }
+
+        /// <inheritdoc cref="ContainsKey(Variant)"/>
+        public bool ContainsKey(string? key)
+        {
+            using godot_variant variantKey = VariantUtils.CreateFromString(key);
+            return ContainsKeyCore(variantKey);
+        }
+
+        /// <inheritdoc cref="ContainsKey(Variant)"/>
+        public bool ContainsKey(StringName? key)
+        {
+            using godot_variant variantKey = VariantUtils.CreateFromStringName(key);
+            return ContainsKeyCore(variantKey);
+        }
+
+        /// <inheritdoc cref="ContainsKey(Variant)"/>
+        public bool ContainsKey(NodePath? key)
+        {
+            using godot_variant variantKey = VariantUtils.CreateFromNodePath(key);
+            return ContainsKeyCore(variantKey);
+        }
+
+        private bool ContainsKeyCore(scoped in godot_variant key)
+        {
             var self = (godot_dictionary)NativeValue;
-            var ret = NativeFuncs.godotsharp_dictionary_contains_key(ref self, (godot_variant)key.NativeVar).ToBool();
+            var ret = NativeFuncs.godotsharp_dictionary_contains_key(ref self, key).ToBool();
             GC.KeepAlive(this);
             return ret;
         }
@@ -409,9 +489,35 @@ namespace Godot.Collections
         /// <returns>If an entry was found for the given <paramref name="key"/>.</returns>
         public bool TryGetValue(Variant key, out Variant value)
         {
+            return TryGetValueCore((godot_variant)key.NativeVar, out value);
+        }
+
+        /// <inheritdoc cref="TryGetValue(Variant, out Variant)"/>
+        public bool TryGetValue(string? key, out Variant value)
+        {
+            using godot_variant variantKey = VariantUtils.CreateFromString(key);
+            return TryGetValueCore(variantKey, out value);
+        }
+
+        /// <inheritdoc cref="TryGetValue(Variant, out Variant)"/>
+        public bool TryGetValue(StringName? key, out Variant value)
+        {
+            using godot_variant variantKey = VariantUtils.CreateFromStringName(key);
+            return TryGetValueCore(variantKey, out value);
+        }
+
+        /// <inheritdoc cref="TryGetValue(Variant, out Variant)"/>
+        public bool TryGetValue(NodePath? key, out Variant value)
+        {
+            using godot_variant variantKey = VariantUtils.CreateFromNodePath(key);
+            return TryGetValueCore(variantKey, out value);
+        }
+
+        private bool TryGetValueCore(scoped in godot_variant key, out Variant value)
+        {
             var self = (godot_dictionary)NativeValue;
             bool found = NativeFuncs.godotsharp_dictionary_try_get_value(ref self,
-                (godot_variant)key.NativeVar, out godot_variant retValue).ToBool();
+                key, out godot_variant retValue).ToBool();
             GC.KeepAlive(this);
 
             value = found ? Variant.CreateTakingOwnershipOfDisposableValue(retValue) : default;
