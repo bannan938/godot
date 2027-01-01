@@ -47,28 +47,50 @@ namespace Godot
             if (isStdoutVerbose)
                 GD.Print("Unloading: Disposing tracked instances...");
 
-            // The tracker can't find objects that are already waiting for their finalizer,
-            // so let the finalizers release them while the engine is still running.
-            GC.WaitForPendingFinalizers();
-
-            // Dispose Godot Objects first, and only then dispose other disposables
-            // like StringName, NodePath, Godot.Collections.Array/Dictionary, etc.
-            // The Godot Object Dispose() method may need any of the later instances.
-
-            foreach (object item in GodotObjectInstances.GetInstances())
+            try
             {
-                ((GodotObject)item).Dispose();
-            }
+                // The tracker can't find objects that are already waiting for their finalizer,
+                // so let the finalizers release them while the engine is still running.
+                GC.WaitForPendingFinalizers();
 
-            foreach (object item in OtherInstances.GetInstances())
+                // Dispose Godot Objects first, and only then dispose other disposables
+                // like StringName, NodePath, Godot.Collections.Array/Dictionary, etc.
+                // The Godot Object Dispose() method may need any of the later instances.
+
+                // A Dispose() of user code may throw. That must not keep the other instances from
+                // being disposed, nor the flag below from being set.
+
+                foreach (object item in GodotObjectInstances.GetInstances())
+                {
+                    try
+                    {
+                        ((GodotObject)item).Dispose();
+                    }
+                    catch (Exception e)
+                    {
+                        ExceptionUtils.LogException(e);
+                    }
+                }
+
+                foreach (object item in OtherInstances.GetInstances())
+                {
+                    try
+                    {
+                        ((IDisposable)item).Dispose();
+                    }
+                    catch (Exception e)
+                    {
+                        ExceptionUtils.LogException(e);
+                    }
+                }
+            }
+            finally
             {
-                ((IDisposable)item).Dispose();
+                // Finalizers run in their own thread. Stop them from calling into the engine,
+                // and wait for the one that may be running, before the engine is torn down.
+                _isShutDown = true;
+                GC.WaitForPendingFinalizers();
             }
-
-            // Finalizers run in their own thread. Stop them from calling into the engine,
-            // and wait for the one that may be running, before the engine is torn down.
-            _isShutDown = true;
-            GC.WaitForPendingFinalizers();
 
             if (isStdoutVerbose)
                 GD.Print("Unloading: Finished disposing tracked instances.");
