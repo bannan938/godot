@@ -340,6 +340,10 @@ RendererCompositorRD::RendererCompositorRD() {
 			Error err = user_da->change_dir("shader_cache");
 			if (err != OK) {
 				err = user_da->make_dir("shader_cache");
+				if (err != OK && user_da->dir_exists("shader_cache")) {
+					// Another process that starts at the same time created it in between.
+					err = OK;
+				}
 			}
 
 			if (err != OK) {

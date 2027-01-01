@@ -734,11 +734,18 @@ void ShaderRD::_save_to_cache(Version *p_version, int p_group) {
 	ERR_FAIL_COND(!shader_cache_user_dir_valid);
 	String api_safe_name = String(RD::get_singleton()->get_device_api_name()).validate_filename().to_lower();
 	const String &path = _get_cache_file_path(p_version, p_group, api_safe_name, true);
-	Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
-	ERR_FAIL_COND(f.is_null());
+	// The file gets its name when it is complete, so that another process never loads a part of it.
+	const String temp_path = path + "." + itos(OS::get_singleton()->get_process_id()) + ".tmp";
+	{
+		Ref<FileAccess> f = FileAccess::open(temp_path, FileAccess::WRITE);
+		ERR_FAIL_COND(f.is_null());
 
-	PackedByteArray shader_cache_bytes = ShaderRD::save_shader_cache_bytes(group_to_variant_map[p_group], p_version->variant_data);
-	f->store_buffer(shader_cache_bytes);
+		PackedByteArray shader_cache_bytes = ShaderRD::save_shader_cache_bytes(group_to_variant_map[p_group], p_version->variant_data);
+		f->store_buffer(shader_cache_bytes);
+	}
+	if (DirAccess::rename_absolute(temp_path, path) != OK) {
+		DirAccess::remove_absolute(temp_path);
+	}
 }
 
 void ShaderRD::_allocate_placeholders(Version *p_version, int p_group) {
@@ -1092,7 +1099,8 @@ void ShaderRD::_initialize_cache() {
 
 			if (d->change_dir(name) != OK) {
 				Error err = d->make_dir(name);
-				if (err != OK) {
+				// Another process that starts at the same time can have created it in between.
+				if (err != OK && !d->dir_exists(name)) {
 					shader_cache_user_dir_valid = false;
 					ERR_FAIL_MSG(vformat("Unable to create shader cache directory %s at %s.", name, shader_cache_user_dir));
 				}
@@ -1102,7 +1110,7 @@ void ShaderRD::_initialize_cache() {
 
 			if (d->change_dir(group_sha256[E.key]) != OK) {
 				Error err = d->make_dir(group_sha256[E.key]);
-				if (err != OK) {
+				if (err != OK && !d->dir_exists(group_sha256[E.key])) {
 					shader_cache_user_dir_valid = false;
 					ERR_FAIL_MSG(vformat("Unable to create shader cache directory %s/%s at %s.", name, group_sha256[E.key], shader_cache_user_dir));
 				}

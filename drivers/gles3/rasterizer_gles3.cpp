@@ -356,6 +356,10 @@ RasterizerGLES3::RasterizerGLES3() {
 			Error err = da->change_dir("shader_cache");
 			if (err != OK) {
 				err = da->make_dir("shader_cache");
+				if (err != OK && da->dir_exists("shader_cache")) {
+					// Another process that starts at the same time created it in between.
+					err = OK;
+				}
 			}
 			if (err != OK) {
 				ERR_PRINT("Can't create shader cache folder, no shader caching will happen: " + shader_cache_dir);
