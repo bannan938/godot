@@ -51,6 +51,7 @@ MeshStorage::MeshStorage() {
 		raytracing_enabled = true;
 		raytracing_compressed_positions_supported = RD::get_singleton()->blas_is_vertex_format_supported(RD::DATA_FORMAT_R16G16B16A16_UNORM);
 		raytracing_triangles_per_frame = MAX(1, int(GLOBAL_GET("rendering/raytracing/max_triangles_built_per_frame")));
+		raytracing_multimesh_max_instances = MAX(0, int(GLOBAL_GET("rendering/raytracing/max_multimesh_instances")));
 	}
 
 	default_rd_storage_buffer = RD::get_singleton()->storage_buffer_create(sizeof(uint32_t) * 4);
@@ -1346,6 +1347,35 @@ bool MeshStorage::mesh_surface_get_raytracing_attributes(void *p_surface, Raytra
 	return true;
 }
 
+uint32_t MeshStorage::multimesh_get_raytracing_transforms(RID p_multimesh, const float *&r_data, uint32_t &r_stride, bool &r_format_2d) {
+	const MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL_V(multimesh, 0);
+
+	// With indirect drawing the number of instances is not known here.
+	if (raytracing_multimesh_max_instances == 0 || multimesh->indirect) {
+		return 0;
+	}
+
+	const uint32_t visible_instances = multimesh->visible_instances >= 0 ? multimesh->visible_instances : multimesh->instances;
+	if (visible_instances > raytracing_multimesh_max_instances) {
+		WARN_PRINT_ONCE(vformat("A MultiMesh with %d visible instances is left out of raytracing, as the project setting \"rendering/raytracing/max_multimesh_instances\" is %d. This warning is only printed once.", visible_instances, raytracing_multimesh_max_instances));
+		return 0;
+	}
+
+	if (multimesh->data_cache.size()) {
+		r_data = multimesh->data_cache.ptr() + multimesh->motion_vectors_current_offset * multimesh->stride_cache;
+	} else if (multimesh->raytracing_buffer.size()) {
+		r_data = multimesh->raytracing_buffer.ptr();
+	} else {
+		// The transforms were never set, so all instances have a scale of zero.
+		return 0;
+	}
+
+	r_stride = multimesh->stride_cache;
+	r_format_2d = multimesh->xform_format == RSE::MULTIMESH_TRANSFORM_2D;
+	return visible_instances;
+}
+
 void MeshStorage::raytracing_update() {
 	// The budget is for a frame, however many viewports trace rays in it.
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
@@ -1843,6 +1873,7 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 
 	//print_line("allocate, elements: " + itos(p_instances) + " 2D: " + itos(p_transform_format == RSE::MULTIMESH_TRANSFORM_2D) + " colors " + itos(multimesh->uses_colors) + " data " + itos(multimesh->uses_custom_data) + " stride " + itos(multimesh->stride_cache) + " total size " + itos(multimesh->stride_cache * multimesh->instances));
 	multimesh->data_cache = Vector<float>();
+	multimesh->raytracing_buffer = Vector<float>();
 	multimesh->aabb = AABB();
 	multimesh->aabb_dirty = false;
 	multimesh->visible_instances = MIN(multimesh->visible_instances, multimesh->instances);
@@ -1974,6 +2005,7 @@ void MeshStorage::_multimesh_make_local(MultiMesh *multimesh) const {
 		buffer_size *= 2;
 	}
 	multimesh->data_cache.resize(buffer_size);
+	multimesh->raytracing_buffer = Vector<float>();
 	{
 		float *w = multimesh->data_cache.ptrw();
 
@@ -2407,13 +2439,23 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 		float *cache_data = multimesh->data_cache.ptrw();
 		memcpy(cache_data + (multimesh->motion_vectors_current_offset * multimesh->stride_cache), p_buffer.ptr(), p_buffer.size() * sizeof(float));
 		_multimesh_mark_all_dirty(multimesh, true, true); //update AABB
-	} else if (multimesh->mesh.is_valid()) {
-		//if we have a mesh set, we need to re-generate the AABB from the new data
-		const float *data = p_buffer.ptr();
+	} else {
+		// Rays need the transforms on the CPU. Keeping the buffer that was passed avoids reading them back.
+		const uint32_t visible_instances = multimesh->visible_instances >= 0 ? multimesh->visible_instances : multimesh->instances;
+		if (raytracing_multimesh_max_instances > 0 && visible_instances <= raytracing_multimesh_max_instances) {
+			multimesh->raytracing_buffer = p_buffer;
+		} else {
+			multimesh->raytracing_buffer = Vector<float>();
+		}
 
-		if (multimesh->custom_aabb == AABB()) {
-			_multimesh_re_create_aabb(multimesh, data, multimesh->instances);
-			multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
+		if (multimesh->mesh.is_valid()) {
+			//if we have a mesh set, we need to re-generate the AABB from the new data
+			const float *data = p_buffer.ptr();
+
+			if (multimesh->custom_aabb == AABB()) {
+				_multimesh_re_create_aabb(multimesh, data, multimesh->instances);
+				multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
+			}
 		}
 	}
 }
@@ -2470,6 +2512,15 @@ void MeshStorage::_multimesh_set_visible_instances(RID p_multimesh, int p_visibl
 	}
 
 	multimesh->visible_instances = p_visible;
+
+	if (raytracing_multimesh_max_instances > 0 && !multimesh->indirect && multimesh->buffer_set && multimesh->data_cache.is_empty() && multimesh->raytracing_buffer.is_empty()) {
+		const uint32_t visible_instances = p_visible >= 0 ? p_visible : multimesh->instances;
+		if (visible_instances > 0 && visible_instances <= raytracing_multimesh_max_instances) {
+			// The buffer was set as a whole while there were too many visible instances for raytracing, so it was not kept.
+			// It is read back here, as that can't be done while a frame is drawn.
+			_multimesh_make_local(multimesh);
+		}
+	}
 
 	if (multimesh->indirect) { //we have to update the command buffer for the instance counts, in each stride this will be the second integer.
 		Mesh *mesh = mesh_owner.get_or_null(multimesh->mesh);

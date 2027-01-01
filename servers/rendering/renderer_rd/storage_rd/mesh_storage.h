@@ -267,6 +267,8 @@ private:
 		uint32_t custom_data_offset_cache = 0;
 
 		Vector<float> data_cache; //used if individual setting is used
+		// The buffer as it was last set as a whole, for hardware raytracing. Only used if there is no data cache.
+		Vector<float> raytracing_buffer;
 		bool *data_cache_dirty_regions = nullptr;
 		uint32_t data_cache_dirty_region_count = 0;
 		bool *previous_data_cache_dirty_regions = nullptr;
@@ -683,6 +685,7 @@ private:
 	bool raytracing_enabled = false;
 	bool raytracing_compressed_positions_supported = false;
 	uint32_t raytracing_triangles_per_frame = 0;
+	uint32_t raytracing_multimesh_max_instances = 0;
 	LocalVector<Mesh::Surface *> raytracing_blas_queue;
 	uint64_t raytracing_last_update_frame = UINT64_MAX;
 
@@ -736,6 +739,30 @@ public:
 		bool index_16_bit = false;
 	};
 	bool mesh_surface_get_raytracing_attributes(void *p_surface, RaytracingAttributes &r_attributes) const;
+
+	// Gives the data of the visible instances of a MultiMesh as it is known on the CPU, r_stride floats for each, and returns
+	// their number. Returns 0 for a MultiMesh that is left out of raytracing. The data is valid until the MultiMesh changes.
+	uint32_t multimesh_get_raytracing_transforms(RID p_multimesh, const float *&r_data, uint32_t &r_stride, bool &r_format_2d);
+
+	// Returns the transform of an instance in the data that multimesh_get_raytracing_transforms() gives.
+	static _FORCE_INLINE_ Transform3D raytracing_get_multimesh_instance_transform(const float *p_instance_data, bool p_format_2d) {
+		Transform3D t;
+		t.basis.rows[0][0] = p_instance_data[0];
+		t.basis.rows[0][1] = p_instance_data[1];
+		t.basis.rows[1][0] = p_instance_data[4];
+		t.basis.rows[1][1] = p_instance_data[5];
+		t.origin.x = p_instance_data[3];
+		t.origin.y = p_instance_data[7];
+		if (!p_format_2d) {
+			t.basis.rows[0][2] = p_instance_data[2];
+			t.basis.rows[1][2] = p_instance_data[6];
+			t.basis.rows[2][0] = p_instance_data[8];
+			t.basis.rows[2][1] = p_instance_data[9];
+			t.basis.rows[2][2] = p_instance_data[10];
+			t.origin.z = p_instance_data[11];
+		}
+		return t;
+	}
 
 	// Builds queued acceleration structures. Call once per frame, outside of draw, compute and raytracing lists.
 	void raytracing_update();

@@ -3357,7 +3357,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 			if (cull_data.cull->raytracing_enabled) {
 				// Geometry for hardware raytracing. Occlusion culling is left out on purpose: what the camera can't see can still be hit by a ray.
 				uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
-				if (base_type == RSE::INSTANCE_MESH && VIS_CHECK) {
+				if ((base_type == RSE::INSTANCE_MESH || base_type == RSE::INSTANCE_MULTIMESH) && VIS_CHECK) {
 					uint32_t mask = 0;
 					if (cull_data.cull->raytracing_visible_enabled && LAYER_CHECK && !(idata.flags & InstanceData::FLAG_CAST_SHADOWS_ONLY) && IN_FRUSTUM(cull_data.cull->raytracing_visible_frustum)) {
 						mask |= RendererSceneRender::RAYTRACING_INSTANCE_MASK_VISIBLE;

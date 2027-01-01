@@ -3776,6 +3776,7 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/raytracing/enabled"), false);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/raytracing/max_triangles_built_per_frame", PROPERTY_HINT_RANGE, "1000,10000000,1000,or_greater"), 200000);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/raytracing/max_multimesh_instances", PROPERTY_HINT_RANGE, "0,65536,1,or_greater"), 4096);
 
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/environment/ssao/raytraced_rays", PROPERTY_HINT_RANGE, "1,8,1"), 2);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssao/quality", PROPERTY_HINT_ENUM, "Very Low (Fast),Low (Fast),Medium (Average),High (Slow),Ultra (Custom)"), 2);
