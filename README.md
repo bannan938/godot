@@ -1,5 +1,3 @@
-# Godot Engine
-
 <p align="center">
   <a href="https://godotengine.org">
     <img src="misc/logo/logo_outlined.svg" width="400" alt="Godot Engine logo">
