@@ -5019,8 +5019,10 @@ void BindingsGenerator::_populate_builtin_type_interfaces() {
 	itype.proxy_name = itype.name;
 	itype.type_parameter_count = 1;
 	itype.cs_type = BINDINGS_NAMESPACE_COLLECTIONS "." + itype.proxy_name;
-	// Assign the default value, so it can be kept alive during the call.
-	itype.cs_in_expr = "(%1)(%0 ??= new()).NativeValue";
+	// A null argument is passed as an empty native array that lives until the method returns,
+	// which avoids allocating a managed wrapper only to pass it.
+	itype.cs_in = "%5using %0 %1IfNull = %1 is null ? NativeFuncs.godotsharp_array_new() : default;\n";
+	itype.cs_in_expr = "(%0 is null ? %0IfNull : (%1)%0.NativeValue)";
 	itype.cs_in_needs_keep_alive = true;
 	itype.c_out = "%5%4 %0.CreateTakingOwnershipOfDisposableValue(%1);\n";
 	itype.c_arg_in = "&%s";
@@ -5048,8 +5050,10 @@ void BindingsGenerator::_populate_builtin_type_interfaces() {
 	itype.proxy_name = itype.name;
 	itype.type_parameter_count = 2;
 	itype.cs_type = BINDINGS_NAMESPACE_COLLECTIONS "." + itype.proxy_name;
-	// Assign the default value, so it can be kept alive during the call.
-	itype.cs_in_expr = "(%1)(%0 ??= new()).NativeValue";
+	// A null argument is passed as an empty native dictionary that lives until the method returns,
+	// which avoids allocating a managed wrapper only to pass it.
+	itype.cs_in = "%5using %0 %1IfNull = %1 is null ? NativeFuncs.godotsharp_dictionary_new() : default;\n";
+	itype.cs_in_expr = "(%0 is null ? %0IfNull : (%1)%0.NativeValue)";
 	itype.cs_in_needs_keep_alive = true;
 	itype.c_out = "%5%4 %0.CreateTakingOwnershipOfDisposableValue(%1);\n";
 	itype.c_arg_in = "&%s";
