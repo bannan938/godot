@@ -364,10 +364,11 @@ void Skeleton3D::_notification(int p_what) {
 
 			LocalVector<BonePoseBackup> bones_backup;
 			_find_modifiers();
-			// Only a modifier that will run can change the poses, so the backup is skipped without one.
-			const bool backup_poses = _has_active_modifier();
+			// Only a modifier that will run or a connection of the signal can change the poses, so the backup is skipped without them.
+			const bool backup_poses = _has_active_modifier() || has_connections(SceneStringName(skeleton_updated));
 			if (backup_poses) {
-				bones_backup.resize(bones.size());
+				// Every element is written by save() below.
+				bones_backup.resize_uninitialized(bones.size());
 				// Store unmodified bone poses.
 				for (uint32_t i = 0; i < bones.size(); i++) {
 					bones_backup[i].save(bonesptr[i]);
@@ -1240,9 +1241,16 @@ void Skeleton3D::_find_modifiers() {
 bool Skeleton3D::_has_active_modifier() const {
 	for (const ObjectID &oid : modifiers) {
 		const SkeletonModifier3D *mod = ObjectDB::get_instance<SkeletonModifier3D>(oid);
-		if (mod && mod->is_active() && mod->is_inside_tree()) {
-			return true;
+		if (!mod || !mod->is_active() || !mod->is_inside_tree()) {
+			continue;
 		}
+#if !defined(DISABLE_DEPRECATED) && !defined(PHYSICS_3D_DISABLED)
+		// The hidden simulator is active by default, but it only reads the poses while it is not simulating.
+		if (mod == simulator && !static_cast<const PhysicalBoneSimulator3D *>(mod)->is_simulating_physics()) {
+			continue;
+		}
+#endif // _DISABLE_DEPRECATED && PHYSICS_3D_DISABLED
+		return true;
 	}
 	return false;
 }

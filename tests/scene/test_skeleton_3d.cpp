@@ -35,6 +35,7 @@ TEST_FORCE_LINK(test_skeleton_3d)
 #ifndef _3D_DISABLED
 
 #include "core/object/callable_mp.h"
+#include "scene/3d/physics/physical_bone_3d.h"
 #include "scene/3d/skeleton_3d.h"
 #include "scene/3d/skeleton_modifier_3d.h"
 #include "scene/main/scene_tree.h"
@@ -59,6 +60,24 @@ protected:
 	virtual void _process_modification(double p_delta) override {
 		runs++;
 		get_skeleton()->set_bone_pose_position(0, modified_position);
+	}
+};
+
+class TestSkeletonObserver : public Object {
+	GDCLASS(TestSkeletonObserver, Object);
+
+public:
+	Skeleton3D *skeleton = nullptr;
+	Vector3 position_seen_in_update;
+	Vector3 position_set_in_update;
+	bool set_position = false;
+
+	void skeleton_updated() {
+		position_seen_in_update = skeleton->get_bone_pose_position(0);
+		if (set_position) {
+			skeleton->set_bone_pose_position(0, Vector3(9, 0, 0));
+			position_set_in_update = skeleton->get_bone_global_pose(0).origin;
+		}
 	}
 };
 
@@ -159,6 +178,66 @@ TEST_CASE("[SceneTree][Skeleton3D] Poses are restored after modifiers") {
 	memdelete(skeleton_a);
 	memdelete(skeleton_b);
 }
+
+#if !defined(DISABLE_DEPRECATED) && !defined(PHYSICS_3D_DISABLED)
+TEST_CASE("[SceneTree][Skeleton3D] Poses with the hidden physical bone simulator") {
+	// A skeleton has a hidden simulator for compatibility, which is an active modifier by default.
+	Skeleton3D *skeleton = memnew(Skeleton3D);
+	skeleton->add_bone("root");
+	skeleton->set_bone_rest(0, Transform3D());
+	PhysicalBone3D *physical_bone = memnew(PhysicalBone3D);
+	physical_bone->set_bone_name("root");
+	skeleton->add_child(physical_bone);
+	SceneTree::get_singleton()->get_root()->add_child(skeleton);
+	TestSkeletonObserver observer;
+	observer.skeleton = skeleton;
+	skeleton->connect(SceneStringName(skeleton_updated), callable_mp(&observer, &TestSkeletonObserver::skeleton_updated));
+
+	skeleton->set_bone_pose_position(0, Vector3(1, 0, 0));
+	SceneTree::get_singleton()->process(0);
+	CHECK(observer.position_seen_in_update == Vector3(1, 0, 0));
+	CHECK(skeleton->get_bone_pose_position(0) == Vector3(1, 0, 0));
+
+	SUBCASE("A pose set in a handler of the signal is reverted after the update") {
+		observer.set_position = true;
+		skeleton->set_bone_pose_position(0, Vector3(2, 0, 0));
+		SceneTree::get_singleton()->process(0);
+		CHECK(observer.position_seen_in_update == Vector3(2, 0, 0));
+		CHECK(observer.position_set_in_update == Vector3(9, 0, 0));
+		CHECK(skeleton->get_bone_pose_position(0) == Vector3(2, 0, 0));
+		CHECK(skeleton->get_bone_global_pose(0).origin == Vector3(2, 0, 0));
+	}
+
+	SUBCASE("The same without the hidden simulator being active") {
+		skeleton->set_animate_physical_bones(false);
+		observer.set_position = true;
+		skeleton->set_bone_pose_position(0, Vector3(2, 0, 0));
+		SceneTree::get_singleton()->process(0);
+		CHECK(observer.position_seen_in_update == Vector3(2, 0, 0));
+		CHECK(observer.position_set_in_update == Vector3(9, 0, 0));
+		CHECK(skeleton->get_bone_pose_position(0) == Vector3(2, 0, 0));
+		CHECK(skeleton->get_bone_global_pose(0).origin == Vector3(2, 0, 0));
+	}
+
+	SUBCASE("Poses are restored after the update while bones are simulated") {
+		skeleton->physical_bones_start_simulation_on(TypedArray<StringName>());
+		// The simulator holds the pose from the start of the simulation and applies it in the update.
+		skeleton->set_bone_pose_position(0, Vector3(4, 0, 0));
+		SceneTree::get_singleton()->process(0);
+		CHECK(observer.position_seen_in_update == Vector3(1, 0, 0));
+		CHECK(skeleton->get_bone_pose_position(0) == Vector3(4, 0, 0));
+
+		skeleton->physical_bones_stop_simulation();
+		skeleton->set_bone_pose_position(0, Vector3(6, 0, 0));
+		SceneTree::get_singleton()->process(0);
+		CHECK(observer.position_seen_in_update == Vector3(6, 0, 0));
+		CHECK(skeleton->get_bone_pose_position(0) == Vector3(6, 0, 0));
+		CHECK(skeleton->get_bone_global_pose(0).origin == Vector3(6, 0, 0));
+	}
+
+	memdelete(skeleton);
+}
+#endif // !defined(DISABLE_DEPRECATED) && !defined(PHYSICS_3D_DISABLED)
 
 } // namespace TestSkeleton3D
 
