@@ -53,6 +53,10 @@ using namespace RendererSceneRenderImplementation;
 #define PRELOAD_PIPELINES_ON_SURFACE_CACHE_CONSTRUCTION 1
 
 #define FADE_ALPHA_PASS_THRESHOLD 0.999
+// Surfaces with depth pre-pass alpha are in the depth buffer where their alpha is at least the first value,
+// and cast shadows where it is at least the second.
+#define OPAQUE_PREPASS_THRESHOLD 0.99f
+#define SHADOW_OPAQUE_PREPASS_THRESHOLD 0.1f
 
 void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_specular() {
 	ERR_FAIL_NULL(render_buffers);
@@ -188,11 +192,18 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		render_buffers->clear_context(RB_SCOPE_GTAO);
 		render_buffers->clear_context(RB_SCOPE_SSR);
 		render_buffers->clear_context(RB_SCOPE_SSCS);
+		render_buffers->clear_context(RB_SCOPE_RAYTRACED_AO);
+		render_buffers->clear_context(RB_SCOPE_RAYTRACED_SHADOWS);
 	}
 
 	if (cluster_builder) {
 		memdelete(cluster_builder);
 		cluster_builder = nullptr;
+	}
+
+	if (raytracing.tlas.is_valid()) {
+		RD::get_singleton()->free_rid(raytracing.tlas);
+		raytracing = RaytracingData();
 	}
 
 	// With dynamic scaling, the upscaler keeps its context and with it its history, as long as the context still fits.
@@ -928,6 +939,13 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 		scene_state.ubo.ss_effects_flags = 0;
 	}
 
+	if (p_opaque_render_buffers && rd.is_valid() && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && rd->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED)) {
+		Ref<RenderBufferDataForwardClustered> rb_data = rd->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+		if (rb_data.is_valid() && rb_data->raytracing.shadows_ready) {
+			scene_state.ubo.ss_effects_flags |= SCREEN_SPACE_EFFECTS_FLAGS_USE_RAYTRACED_SHADOWS;
+		}
+	}
+
 	if (uniform_buffer_index >= scene_state.implementation_uniform_buffers.size()) {
 		uint32_t from = scene_state.implementation_uniform_buffers.size();
 		scene_state.implementation_uniform_buffers.resize(uniform_buffer_index + 1);
@@ -1658,6 +1676,248 @@ void RenderForwardClustered::_process_ssao(Ref<RenderSceneBuffersRD> p_render_bu
 	}
 }
 
+/* Hardware raytracing */
+
+bool RenderForwardClustered::_raytraced_ao_is_used(const Ref<RenderSceneBuffersRD> &p_render_buffers, RID p_environment) const {
+	if (raytraced_ao == nullptr || !raytraced_ao_enabled || p_render_buffers.is_null() || p_environment.is_null()) {
+		return false;
+	}
+	// One acceleration structure and one history are kept for each viewport, so stereo rendering uses SSAO.
+	return p_render_buffers->get_view_count() == 1 && environment_get_ssao_enabled(p_environment);
+}
+
+float RenderForwardClustered::raytracing_get_range(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment) {
+	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
+	if (!_raytraced_ao_is_used(rb, p_environment)) {
+		return 0.0;
+	}
+	return MAX(environment_get_ssao_radius(p_environment), 0.01);
+}
+
+float RenderForwardClustered::raytracing_get_directional_shadow_range(const Ref<RenderSceneBuffers> &p_render_buffers) {
+	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
+	if (!_raytraced_shadows_is_used(rb)) {
+		return 0.0;
+	}
+	return MAX(GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/raytraced_max_distance"), 0.01);
+}
+
+void RenderForwardClustered::raytracing_set_instances(const PagedArray<RenderGeometryInstance *> *p_instances) {
+	raytracing_instances = p_instances;
+}
+
+bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForwardClustered> p_rb_data, const Vector3 &p_camera_position) {
+	if (raytracing_instances == nullptr || p_rb_data.is_null()) {
+		return false;
+	}
+
+	RENDER_TIMESTAMP("Update Raytracing Scene");
+
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+
+	raytracing_tlas_instances.clear();
+	raytracing_materials->begin();
+
+	for (uint32_t mask = 1; mask < RAYTRACING_INSTANCE_MASK_MAX; mask++) {
+		const PagedArray<RenderGeometryInstance *> &instances = raytracing_instances[mask - 1];
+		for (uint32_t i = 0; i < (uint32_t)instances.size(); i++) {
+			const GeometryInstanceForwardClustered *inst = static_cast<const GeometryInstanceForwardClustered *>(instances[i]);
+			if (inst->data->base_type != RSE::INSTANCE_MESH) {
+				continue;
+			}
+
+			// An instance that fades, or that is made transparent, is drawn with the transparent surfaces, see _fill_render_list().
+			// Like those it is not there for rays from visible surfaces, but it still casts shadows.
+			uint32_t instance_mask = mask;
+			float fade_alpha = inst->force_alpha * inst->parent_fade_alpha;
+			if (inst->fade_near || inst->fade_far) {
+				const float fade_dist = inst->transformed_aabb.get_center().distance_to(p_camera_position);
+				if (inst->fade_far && fade_dist > inst->fade_far_begin) {
+					fade_alpha *= Math::smoothstep(0.0f, 1.0f, 1.0f - (fade_dist - inst->fade_far_begin) / (inst->fade_far_end - inst->fade_far_begin));
+				} else if (inst->fade_near && fade_dist < inst->fade_near_end) {
+					fade_alpha *= Math::smoothstep(0.0f, 1.0f, (fade_dist - inst->fade_near_begin) / (inst->fade_near_end - inst->fade_near_begin));
+				}
+			}
+			if (fade_alpha < FADE_ALPHA_PASS_THRESHOLD) {
+				instance_mask &= ~RAYTRACING_INSTANCE_MASK_VISIBLE;
+			}
+			if (instance_mask == 0) {
+				continue;
+			}
+
+			for (const GeometryInstanceSurfaceDataCache *surf = inst->surface_caches; surf != nullptr; surf = surf->next) {
+				if (surf->primitive != RSE::PRIMITIVE_TRIANGLES) {
+					continue;
+				}
+				// What is not in the depth buffer that the rays start from is not there for rays from visible surfaces, and what
+				// is not in the shadow maps casts no shadow. Of the surfaces that are drawn with the transparent ones, those with
+				// depth pre-pass alpha or alpha antialiasing are in both with their solid part.
+				uint32_t surface_mask = instance_mask;
+				if (!(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH)) {
+					surface_mask &= ~RAYTRACING_INSTANCE_MASK_VISIBLE;
+				}
+				if (!(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW)) {
+					surface_mask &= ~RAYTRACING_INSTANCE_MASK_SHADOW_CASTER;
+				}
+				if (surface_mask == 0) {
+					continue;
+				}
+				// Surfaces with holes made by code don't match their acceleration structure.
+				const SceneShaderForwardClustered::ShaderData *shader = surf->shader;
+				if (shader->uses_discard) {
+					continue;
+				}
+				// Neither do surfaces that the material moves, unless the shader says that rays are to use the mesh as it is.
+				if (!shader->raytracing_vertex_static && (shader->uses_vertex || shader->uses_position || shader->writes_modelview_or_projection || shader->uses_point_size)) {
+					continue;
+				}
+
+				RD::AccelerationStructureInstance tlas_instance;
+				tlas_instance.transform = inst->transform;
+				if (inst->mesh_instance.is_valid() && mesh_storage->mesh_instance_surface_is_deformed(inst->mesh_instance, surf->surface_index)) {
+					tlas_instance.blas = mesh_storage->mesh_instance_surface_get_raytracing_blas(inst->mesh_instance, surf->surface_index);
+				} else {
+					tlas_instance.blas = mesh_storage->mesh_surface_get_raytracing_blas(surf->surface);
+					if (mesh_storage->mesh_surface_get_format(surf->surface) & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
+						tlas_instance.transform = RendererRD::MeshStorage::raytracing_get_compressed_surface_transform(inst->transform, mesh_storage->mesh_surface_get_aabb(surf->surface));
+					}
+				}
+				if (tlas_instance.blas.is_null()) {
+					// Not built yet, or of a kind that can't be built.
+					continue;
+				}
+				// A transform that can't be inverted is not allowed in an acceleration structure. Hiding an object with a scale of zero is common.
+				const real_t determinant = tlas_instance.transform.basis.determinant();
+				if (determinant == 0.0 || !Math::is_finite(determinant)) {
+					continue;
+				}
+
+				// Depth pre-pass alpha cuts holes into a surface that is drawn with the transparent ones. The holes in the depth
+				// buffer are larger than those in the shadow maps, so the surface is there once for each kind of ray.
+				const bool prepass_alpha = !(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE) && shader->uses_depth_prepass_alpha;
+				uint32_t masks[2] = { surface_mask, 0 };
+				if (prepass_alpha && surface_mask == (RAYTRACING_INSTANCE_MASK_VISIBLE | RAYTRACING_INSTANCE_MASK_SHADOW_CASTER)) {
+					masks[0] = RAYTRACING_INSTANCE_MASK_VISIBLE;
+					masks[1] = RAYTRACING_INSTANCE_MASK_SHADOW_CASTER;
+				}
+				for (uint32_t j = 0; j < 2 && masks[j] != 0; j++) {
+					tlas_instance.mask = uint8_t(masks[j]);
+					tlas_instance.id = RendererRD::RaytracingMaterials::SOLID_ID;
+					if (shader->uses_alpha_clip || prepass_alpha) {
+						float prepass_alpha_min = 0.0f;
+						if (prepass_alpha) {
+							prepass_alpha_min = (masks[j] & RAYTRACING_INSTANCE_MASK_SHADOW_CASTER) ? SHADOW_OPAQUE_PREPASS_THRESHOLD : OPAQUE_PREPASS_THRESHOLD;
+						}
+						tlas_instance.id = raytracing_materials->surface_get_id(surf->surface, surf->material, shader, shader->uses_alpha_clip, prepass_alpha_min);
+						if (tlas_instance.id == RendererRD::RaytracingMaterials::INVALID_ID) {
+							continue;
+						}
+					}
+					tlas_instance.flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
+					if (tlas_instance.id == RendererRD::RaytracingMaterials::SOLID_ID) {
+						tlas_instance.id = 0;
+						tlas_instance.flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_OPAQUE_BIT);
+					} else {
+						// The shader that traces the rays looks up where the surface has holes.
+						tlas_instance.flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT);
+					}
+					raytracing_tlas_instances.push_back(tlas_instance);
+				}
+			}
+		}
+	}
+
+	raytracing_materials->end();
+
+	// Build what was asked for above. Those surfaces are in the scene from the next frame on.
+	mesh_storage->raytracing_update();
+
+	RenderBufferDataForwardClustered::RaytracingData &raytracing = p_rb_data->raytracing;
+	if (raytracing.tlas.is_null() || raytracing_tlas_instances.size() > raytracing.tlas_max_instances) {
+		if (raytracing.tlas.is_valid()) {
+			RD::get_singleton()->free_rid(raytracing.tlas);
+		}
+		raytracing.tlas_max_instances = MAX(1024u, Math::next_power_of_2(uint32_t(raytracing_tlas_instances.size())));
+		raytracing.tlas = RD::get_singleton()->tlas_create(raytracing.tlas_max_instances, RD::ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT);
+		if (raytracing.tlas.is_null()) {
+			raytracing.tlas_max_instances = 0;
+			return false;
+		}
+	}
+
+	return RD::get_singleton()->tlas_build(raytracing.tlas, raytracing_tlas_instances) == OK;
+}
+
+void RenderForwardClustered::_process_raytraced_ao(Ref<RenderSceneBuffersRD> p_render_buffers, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_environment, RID p_normal_buffer, const RenderSceneDataRD *p_scene_data) {
+	RENDER_TIMESTAMP("Process Raytraced AO");
+
+	if (!p_render_buffers->has_texture(RB_SCOPE_RAYTRACED_AO, RB_TEX_RAYTRACED_AO_HISTORY_0)) {
+		// Raytraced ambient occlusion starts in this viewport, so the buffers of SSAO are not needed anymore.
+		// SSAO makes them again if it is used later.
+		p_render_buffers->clear_context(RB_SCOPE_SSAO);
+		p_render_buffers->clear_context(RB_SCOPE_GTAO);
+	}
+
+	// The same texture that SSAO writes, so that the scene shader doesn't need to know the difference.
+	if (!p_render_buffers->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
+		p_render_buffers->create_texture(RB_SCOPE_SSAO, RB_FINAL, RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1);
+	}
+
+	RendererRD::RaytracedAO::Settings settings;
+	settings.radius = environment_get_ssao_radius(p_environment);
+	// Traced rays find more occlusion than SSAO does. With the default intensity and power of the environment
+	// the traced result is used as it is, which is about as dark as SSAO is with those values.
+	settings.intensity = environment_get_ssao_intensity(p_environment) / 2.0;
+	settings.power = environment_get_ssao_power(p_environment) / 1.5;
+	settings.ray_count = raytraced_ao_rays;
+
+	raytraced_ao->process(p_render_buffers, p_rb_data->raytracing.ao_history, p_rb_data->raytracing.tlas, *raytracing_materials, p_render_buffers->get_depth_texture(0), p_normal_buffer, p_render_buffers->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0), p_scene_data->cam_projection, p_scene_data->cam_transform, settings);
+}
+
+bool RenderForwardClustered::_raytraced_shadows_is_used(const Ref<RenderSceneBuffersRD> &p_render_buffers) const {
+	if (raytraced_shadows == nullptr || p_render_buffers.is_null() || !GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/raytraced")) {
+		return false;
+	}
+	// One acceleration structure and one history are kept for each viewport, so stereo rendering uses the shadow cascades.
+	return p_render_buffers->get_view_count() == 1 && p_render_buffers->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+}
+
+void RenderForwardClustered::_process_raytraced_shadows(Ref<RenderSceneBuffersRD> p_render_buffers, Ref<RenderBufferDataForwardClustered> p_rb_data, const RenderDataRD *p_render_data) {
+	// The lights are taken from the buffer that the scene shader reads, so that each light finds its own channel of the mask.
+	const RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	const Basis &view_to_world = p_render_data->scene_data->cam_transform.basis;
+	const float ray_length = MAX(GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/raytraced_max_distance"), 0.01);
+
+	RendererRD::RaytracedShadows::Light lights[RendererRD::RaytracedShadows::MAX_LIGHTS];
+	uint32_t light_count = 0;
+	for (uint32_t i = 0; i < p_render_data->directional_light_count; i++) {
+		Vector3 direction;
+		float softshadow_angle = 0.0;
+		float max_distance = 0.0;
+		const uint32_t index = light_storage->get_directional_light_raytraced_shadow(i, direction, softshadow_angle, max_distance);
+		if (index >= RendererRD::RaytracedShadows::MAX_LIGHTS) {
+			continue;
+		}
+		RendererRD::RaytracedShadows::Light &light = lights[index];
+		light.direction = view_to_world.xform(direction);
+		// The buffer has the tangent of the size of the light.
+		light.angular_distance = Math::rad_to_deg(Math::atan(softshadow_angle));
+		// The shadows end where those of the shadow cascades end, so that both can be used in the same frame.
+		light.max_distance = max_distance;
+		light.ray_length = ray_length;
+		light_count = MAX(light_count, index + 1);
+	}
+	if (light_count == 0) {
+		return;
+	}
+
+	RENDER_TIMESTAMP("Process Raytraced Shadows");
+
+	const int ray_count = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/raytraced_rays");
+	raytraced_shadows->process(p_render_buffers, p_rb_data->raytracing.shadows_history, p_rb_data->raytracing.tlas, *raytracing_materials, p_render_buffers->get_depth_texture(0), p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, lights, light_count, ray_count);
+	p_rb_data->raytracing.shadows_ready = true;
+}
+
 void RenderForwardClustered::_process_ssil(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, const Transform3D &p_transform) {
 	ERR_FAIL_NULL(ss_effects);
 	ERR_FAIL_COND(p_render_buffers.is_null());
@@ -1763,7 +2023,7 @@ void RenderForwardClustered::_copy_framebuffer_to_ss_effects(Ref<RenderSceneBuff
 	ss_effects->copy_internal_texture_to_last_frame(p_render_buffers, *copy_effects);
 }
 
-void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices) {
+void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_raytraced_shadows, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices) {
 	// Render shadows while GI is rendering, due to how barriers are handled, this should happen at the same time
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
@@ -1872,6 +2132,12 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		_render_shadow_end();
 	}
 
+	// Raytraced shadows are processed after the light buffers are updated, further down.
+	bool use_raytraced_shadows = false;
+	if (rb_data.is_valid()) {
+		rb_data->raytracing.shadows_ready = false;
+	}
+
 	if (rb_data.is_valid() && ss_effects) {
 		// Note, in multiview we're allocating buffers for each eye/view we're rendering.
 		// This should allow most of the processing to happen in parallel even if we're doing
@@ -1881,14 +2147,35 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			ss_effects->allocate_last_frame_buffer(rb, p_use_ssil, p_use_ssr);
 		}
 
-		if (p_use_ssao || p_use_ssil) {
+		// Hardware raytracing. The effects that trace rays share one acceleration structure, which is built here if one of them is used.
+		const bool want_raytraced_ao = p_use_ssao && _raytraced_ao_is_used(rb, p_render_data->environment);
+		const bool tlas_ready = (want_raytraced_ao || p_use_raytraced_shadows) && _raytracing_update_tlas(rb_data, p_render_data->scene_data->cam_transform.origin);
+		use_raytraced_shadows = p_use_raytraced_shadows && tlas_ready;
+
+		// Raytraced ambient occlusion takes the place of SSAO. It falls back to SSAO if the acceleration structure can't be made.
+		const bool use_raytraced_ao = want_raytraced_ao && tlas_ready;
+		if (use_raytraced_ao) {
+			_process_raytraced_ao(rb, rb_data, p_render_data->environment, p_normal_roughness_slices[0], p_render_data->scene_data);
+		} else if (rb->has_texture(RB_SCOPE_RAYTRACED_AO, RB_TEX_RAYTRACED_AO_HISTORY_0)) {
+			// Raytraced ambient occlusion is not used in this viewport anymore.
+			rb->clear_context(RB_SCOPE_RAYTRACED_AO);
+		}
+
+		if (!want_raytraced_ao && !p_use_raytraced_shadows && rb_data->raytracing.tlas.is_valid()) {
+			// No effect traces rays in this viewport anymore.
+			RD::get_singleton()->free_rid(rb_data->raytracing.tlas);
+			rb_data->raytracing.tlas = RID();
+			rb_data->raytracing.tlas_max_instances = 0;
+		}
+
+		if ((p_use_ssao && !use_raytraced_ao) || p_use_ssil) {
 			RENDER_TIMESTAMP("Prepare Depth for SSAO/SSIL");
 			// Convert our depth buffer data to linear data in
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 				ss_effects->downsample_depth(rb, v, p_render_data->scene_data->view_projection[v]);
 			}
 
-			if (p_use_ssao) {
+			if (p_use_ssao && !use_raytraced_ao) {
 				_process_ssao(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection);
 			}
 
@@ -1937,6 +2224,16 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 	if (current_cluster_builder) {
 		current_cluster_builder->bake_cluster();
+	}
+
+	// After the light buffers, which say which channel of the mask each light reads. If the acceleration structure
+	// can't be made, the scene shader reads the shadow cascades as usual.
+	if (use_raytraced_shadows) {
+		_process_raytraced_shadows(rb, rb_data, p_render_data);
+	}
+	if (rb_data.is_valid() && !rb_data->raytracing.shadows_ready && rb->has_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_MASK)) {
+		// No shadow was traced in this viewport, so the buffers of raytraced shadows are not needed anymore.
+		rb->clear_context(RB_SCOPE_RAYTRACED_SHADOWS);
 	}
 
 	if (rb_data.is_valid()) {
@@ -2098,7 +2395,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	//p_render_data->scene_data->subsurface_scatter_width = subsurface_scatter_size;
 	p_render_data->scene_data->calculate_motion_vectors = motion_vectors_required;
 	p_render_data->scene_data->directional_light_count = 0;
-	p_render_data->scene_data->opaque_prepass_threshold = 0.99f;
+	p_render_data->scene_data->opaque_prepass_threshold = OPAQUE_PREPASS_THRESHOLD;
 
 	Size2i screen_size;
 	RID color_framebuffer;
@@ -2113,6 +2410,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool using_ssao = !is_reflection_probe && p_render_data->environment.is_valid() && environment_get_ssao_enabled(p_render_data->environment);
 	bool using_ssr = false;
 	bool using_sscs = false;
+	bool using_raytraced_shadows = false;
 	bool using_sdfgi = false;
 	bool using_voxelgi = false;
 	bool reverse_cull = p_render_data->scene_data->cam_transform.basis.determinant() < 0;
@@ -2163,6 +2461,17 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					using_ssr = true;
 				} else {
 					WARN_PRINT_ONCE("Screen-space reflections are not supported in viewports with a transparent background. Disabling SSR in transparent viewport.");
+				}
+			}
+		}
+
+		if (_raytraced_shadows_is_used(rb) && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+			// Rays are only traced if a directional light casts shadows.
+			for (int i = 0; i < p_render_data->render_shadow_count; i++) {
+				RID base = light_storage->light_instance_get_base_light(p_render_data->render_shadows[i].light);
+				if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL) {
+					using_raytraced_shadows = true;
+					break;
 				}
 			}
 		}
@@ -2409,7 +2718,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	bool debug_voxelgis = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_ALBEDO || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_LIGHTING || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_EMISSION;
 	bool debug_sdfgi_probes = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SDFGI_PROBES;
-	bool force_depth_pre_pass = scene_state.used_opaque_stencil || using_ssao || using_ssr || using_sscs || using_ssil;
+	bool force_depth_pre_pass = scene_state.used_opaque_stencil || using_ssao || using_ssr || using_sscs || using_ssil || using_raytraced_shadows;
 	bool depth_pre_pass = (force_depth_pre_pass || scene_shader.depth_prepass_enabled) && depth_framebuffer.is_valid();
 
 	SceneShaderForwardClustered::ShaderSpecialization base_specialization = scene_shader.default_specialization;
@@ -2434,7 +2743,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index);
 
-		bool finish_depth = using_ssao || using_ssil || using_sscs || using_sdfgi || using_voxelgi || ce_pre_opaque_resolved_depth || ce_post_opaque_resolved_depth;
+		bool finish_depth = using_ssao || using_ssil || using_sscs || using_raytraced_shadows || using_sdfgi || using_voxelgi || ce_pre_opaque_resolved_depth || ce_post_opaque_resolved_depth;
 		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
 		_render_list_with_draw_list(&render_list_params, depth_framebuffer, RD::DrawFlags(needs_pre_resolve ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL), depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
 
@@ -2486,7 +2795,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 		}
 	}
-	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr, using_sscs, using_sdfgi || using_voxelgi, normal_roughness_views, voxel_gi_views);
+	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr, using_sscs, using_raytraced_shadows, using_sdfgi || using_voxelgi, normal_roughness_views, voxel_gi_views);
 
 	if (current_cluster_builder) {
 		base_specialization.cluster_has_area_light = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_AREA_LIGHT) != 0;
@@ -3186,7 +3495,7 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 	scene_data.z_near = 0.0;
 	scene_data.lod_distance_multiplier = p_lod_distance_multiplier;
 	scene_data.dual_paraboloid_side = p_use_dp_flip ? -1 : 1;
-	scene_data.opaque_prepass_threshold = 0.1f;
+	scene_data.opaque_prepass_threshold = SHADOW_OPAQUE_PREPASS_THRESHOLD;
 	scene_data.time = time;
 	scene_data.time_step = time_step;
 	scene_data.main_cam_transform = p_main_cam_transform;
@@ -4146,6 +4455,19 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		u.append_id(texture);
 		uniforms.push_back(u);
 	}
+	{
+		RD::Uniform u;
+		u.binding = 39;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+
+		RID raytraced_shadows_mask;
+		if (rb_data.is_valid() && rb->has_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_MASK)) {
+			raytraced_shadows_mask = rb->get_texture(RB_SCOPE_RAYTRACED_SHADOWS, RB_TEX_RAYTRACED_SHADOWS_MASK);
+		}
+
+		u.append_id(raytraced_shadows_mask.is_valid() ? raytraced_shadows_mask : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
+		uniforms.push_back(u);
+	}
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
 	{
 		RD::Uniform u;
@@ -4403,8 +4725,10 @@ void RenderForwardClustered::environment_set_ssao_quality(RSE::EnvironmentSSAOQu
 
 void RenderForwardClustered::environment_set_ssao_type(RSE::EnvironmentSSAOType p_type) {
 	ERR_FAIL_NULL(ss_effects);
-	ERR_FAIL_COND(p_type < RSE::ENV_SSAO_TYPE_ASSAO || p_type > RSE::ENV_SSAO_TYPE_GTAO);
-	ss_effects->ssao_set_type(p_type);
+	ERR_FAIL_COND(p_type < RSE::ENV_SSAO_TYPE_ASSAO || p_type > RSE::ENV_SSAO_TYPE_RAYTRACED);
+	raytraced_ao_enabled = p_type == RSE::ENV_SSAO_TYPE_RAYTRACED;
+	// Where rays can't be traced, raytraced ambient occlusion falls back to GTAO.
+	ss_effects->ssao_set_type(raytraced_ao_enabled ? RSE::ENV_SSAO_TYPE_GTAO : p_type);
 }
 
 void RenderForwardClustered::environment_set_ssil_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) {
@@ -5720,12 +6044,32 @@ RenderForwardClustered::RenderForwardClustered() {
 #endif
 	ss_effects = memnew(RendererRD::SSEffects);
 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
+	if (RendererRD::MeshStorage::get_singleton()->raytracing_is_enabled()) {
+		// Created at startup, so that its pipelines are not compiled in the first frame that uses them.
+		raytracing_materials = memnew(RendererRD::RaytracingMaterials);
+		raytraced_ao = memnew(RendererRD::RaytracedAO(*raytracing_materials));
+		raytraced_ao_enabled = int(GLOBAL_GET("rendering/environment/ssao/type")) == RSE::ENV_SSAO_TYPE_RAYTRACED;
+		raytraced_ao_rays = CLAMP(int(GLOBAL_GET("rendering/environment/ssao/raytraced_rays")), 1, 8);
+		raytraced_shadows = memnew(RendererRD::RaytracedShadows(*raytracing_materials));
+	}
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	mfx_temporal_effect = memnew(RendererRD::MFXTemporalEffect);
 #endif
 }
 
 RenderForwardClustered::~RenderForwardClustered() {
+	if (raytraced_shadows != nullptr) {
+		memdelete(raytraced_shadows);
+		raytraced_shadows = nullptr;
+	}
+
+	if (raytraced_ao != nullptr) {
+		memdelete(raytraced_ao);
+		raytraced_ao = nullptr;
+		memdelete(raytracing_materials);
+		raytracing_materials = nullptr;
+	}
+
 	if (ss_effects != nullptr) {
 		memdelete(ss_effects);
 		ss_effects = nullptr;

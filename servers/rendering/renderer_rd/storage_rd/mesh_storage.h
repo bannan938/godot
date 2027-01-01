@@ -129,6 +129,16 @@ private:
 
 			AABB aabb;
 
+			// Bottom level acceleration structure for hardware raytracing. Only used if raytracing is enabled.
+			enum BLASState {
+				BLAS_STATE_NONE,
+				BLAS_STATE_QUEUED,
+				BLAS_STATE_BUILT,
+				BLAS_STATE_UNSUPPORTED,
+			};
+			RID blas;
+			BLASState blas_state = BLAS_STATE_NONE;
+
 			Vector<AABB> bone_aabbs;
 
 			// Transform used in runtime bone AABBs compute.
@@ -192,6 +202,10 @@ private:
 			uint32_t current_buffer = 0;
 			uint32_t previous_buffer = 0;
 			uint64_t last_change = 0;
+
+			// Acceleration structures of the deformed vertices, one for each vertex buffer.
+			RID blas[2];
+			uint64_t blas_last_change[2] = { UINT64_MAX, UINT64_MAX };
 
 			Mesh::Surface::Version *versions = nullptr; //allocated on demand
 			uint32_t version_count = 0;
@@ -658,6 +672,69 @@ public:
 	virtual void mesh_instance_check_for_update(RID p_mesh_instance) override;
 	virtual void mesh_instance_set_canvas_item_transform(RID p_mesh_instance, const Transform2D &p_transform) override;
 	virtual void update_mesh_instances() override;
+
+	/* Hardware raytracing */
+
+private:
+	bool raytracing_enabled = false;
+	bool raytracing_compressed_positions_supported = false;
+	uint32_t raytracing_triangles_per_frame = 0;
+	LocalVector<Mesh::Surface *> raytracing_blas_queue;
+	uint64_t raytracing_last_update_frame = UINT64_MAX;
+
+	RID _raytracing_blas_create(const Mesh::Surface *p_surface, RID p_vertex_buffer, bool p_static);
+	void _raytracing_surface_free(Mesh::Surface *p_surface);
+	void _raytracing_surface_changed(Mesh::Surface *p_surface);
+
+public:
+	// Whether the buffers of meshes can be used to build acceleration structures.
+	_FORCE_INLINE_ bool raytracing_is_enabled() const { return raytracing_enabled; }
+
+	// Returns the acceleration structure of a surface, or an invalid RID while it isn't built.
+	// The first request queues the build, which raytracing_update() carries out.
+	_FORCE_INLINE_ RID mesh_surface_get_raytracing_blas(void *p_surface) {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		if (s->blas_state == Mesh::Surface::BLAS_STATE_NONE) {
+			s->blas_state = Mesh::Surface::BLAS_STATE_QUEUED;
+			raytracing_blas_queue.push_back(s);
+		}
+		// Valid if it is built, also while it waits to be built again after its vertices changed.
+		return s->blas;
+	}
+
+	// The positions of a surface with compressed attributes are stored relative to its AABB, and so is its acceleration structure.
+	// Returns the transform of an instance of it in a TLAS.
+	static Transform3D raytracing_get_compressed_surface_transform(const Transform3D &p_instance_transform, const AABB &p_surface_aabb) {
+		Transform3D transform = p_instance_transform;
+		transform.translate_local(p_surface_aabb.position);
+		transform.basis.scale_local(p_surface_aabb.size);
+		return transform;
+	}
+
+	// Whether a surface of a mesh instance is deformed by a skeleton or blend shapes.
+	_FORCE_INLINE_ bool mesh_instance_surface_is_deformed(RID p_mesh_instance, uint32_t p_surface_index) const {
+		const MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
+		return mi && p_surface_index < mi->surfaces.size() && mi->surfaces[p_surface_index].vertex_buffer[mi->surfaces[p_surface_index].current_buffer].is_valid();
+	}
+
+	// Returns the acceleration structure of a deformed surface, built from the vertices of this frame.
+	// Must be called outside of draw, compute and raytracing lists.
+	RID mesh_instance_surface_get_raytracing_blas(RID p_mesh_instance, uint32_t p_surface_index);
+
+	// Where the UVs of a surface are in the memory of the GPU. They are the same for deformed surfaces.
+	struct RaytracingAttributes {
+		uint64_t uv_address = 0;
+		uint32_t uv_stride = 0;
+		bool uv_compressed = false;
+		bool uv_scaled = false;
+		Vector2 uv_scale;
+		uint64_t index_address = 0; // Zero if the surface has no indices.
+		bool index_16_bit = false;
+	};
+	bool mesh_surface_get_raytracing_attributes(void *p_surface, RaytracingAttributes &r_attributes) const;
+
+	// Builds queued acceleration structures. Call once per frame, outside of draw, compute and raytracing lists.
+	void raytracing_update();
 
 	/* MULTIMESH API */
 

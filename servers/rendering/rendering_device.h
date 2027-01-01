@@ -1185,6 +1185,9 @@ private:
 
 	void _uniform_set_update_shared(UniformSet *p_uniform_set);
 	void _uniform_set_update_clears(UniformSet *p_uniform_set);
+#ifdef DEBUG_ENABLED
+	bool _uniform_set_validate_acceleration_structures(const UniformSet *p_uniform_set);
+#endif
 
 public:
 	/** Bake a set of uniforms that can be bound at runtime with the given shader.
@@ -1348,6 +1351,7 @@ private:
 		RDD::BufferID scratch_buffer;
 
 		// --- Bottom Level ---
+		bool updatable = false;
 		Vector<RDG::ResourceTracker *> draw_trackers;
 		HashSet<RID> untracked_buffers;
 
@@ -1399,6 +1403,12 @@ public:
 
 	Error blas_build(RID p_blas);
 	Error tlas_build(RID p_tlas, Span<AccelerationStructureInstance> p_instances);
+
+	// Refits a built BLAS to vertices that moved, which is much faster than building it. The triangles must be the same ones.
+	// A BLAS that was created without ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT, or that was never built, is built instead.
+	Error blas_update(RID p_blas);
+	bool blas_is_vertex_format_supported(DataFormat p_format);
+	void blas_free_scratch_buffer(RID p_blas);
 
 private:
 	/**********************************/

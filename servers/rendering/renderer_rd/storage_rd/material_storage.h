@@ -103,6 +103,20 @@ public:
 		virtual bool update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) = 0;
 		virtual ~MaterialData();
 
+		// What rays need to know about a material that cuts holes by its alpha, see RaytracingMaterials. Read again when the material changes.
+		struct RaytracingAlpha {
+			bool dirty = true;
+			bool supported = false;
+			bool clamp = false;
+			bool has_clip = false; // Alpha scissor or alpha hash. Materials with depth pre-pass alpha have neither.
+			float clip_threshold = 0.0;
+			float albedo_alpha = 1.0;
+			Vector2 uv_scale;
+			Vector2 uv_offset;
+			RID texture;
+		};
+		RaytracingAlpha raytracing_alpha;
+
 		//to be used internally by update_parameters, in the most common configuration of material parameters
 		bool update_parameters_uniform_set(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, const HashMap<StringName, HashMap<int, RID>> &p_default_texture_params, uint32_t p_ubo_size, RID &r_uniform_set, RID p_shader, uint32_t p_shader_uniform_set, bool p_use_linear_color, bool p_3d_material);
 		void free_parameters_uniform_set(RID p_uniform_set);
@@ -110,6 +124,7 @@ public:
 
 	private:
 		friend class MaterialStorage;
+		friend class RaytracingMaterials;
 
 		RID self;
 		List<RID>::Element *global_buffer_E = nullptr;

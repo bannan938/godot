@@ -739,6 +739,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 	spot_light_count = 0;
 	area_light_count = 0;
 	uint32_t directional_contact_shadows_count = 0;
+	uint32_t directional_raytraced_shadows_count = 0;
 
 	r_directional_light_soft_shadows = false;
 
@@ -799,6 +800,10 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 						: 0.0;
 				light_data.sscs_index = (light->shadow && light->allow_contact_shadows)
 						? directional_contact_shadows_count++
+						: 0xffffffff;
+				// The channel of the mask of raytraced shadows that this light gets, if the renderer makes that mask.
+				light_data.raytraced_shadow_index = (light_data.shadow_opacity > 0.001 && directional_raytraced_shadows_count < RAYTRACED_SHADOWS_MAX_DIRECTIONAL_LIGHTS)
+						? directional_raytraced_shadows_count++
 						: 0xffffffff;
 
 				float angular_diameter = light->param[RSE::LIGHT_PARAM_SIZE];

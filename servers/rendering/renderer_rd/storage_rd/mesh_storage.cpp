@@ -30,6 +30,7 @@
 
 #include "mesh_storage.h"
 
+#include "core/config/project_settings.h"
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -44,6 +45,13 @@ MeshStorage *MeshStorage::get_singleton() {
 
 MeshStorage::MeshStorage() {
 	singleton = this;
+
+	// The buffers of meshes need another usage flag for raytracing, so this can only be decided at startup.
+	if (bool(GLOBAL_GET("rendering/raytracing/enabled")) && RD::get_singleton()->has_feature(RD::SUPPORTS_RAY_QUERY)) {
+		raytracing_enabled = true;
+		raytracing_compressed_positions_supported = RD::get_singleton()->blas_is_vertex_format_supported(RD::DATA_FORMAT_R16G16B16A16_UNORM);
+		raytracing_triangles_per_frame = MAX(1, int(GLOBAL_GET("rendering/raytracing/max_triangles_built_per_frame")));
+	}
 
 	default_rd_storage_buffer = RD::get_singleton()->storage_buffer_create(sizeof(uint32_t) * 4);
 
@@ -376,8 +384,17 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 
 	const bool use_as_storage = (new_surface.skin_data.size() || mesh->blend_shape_count > 0);
 	const bool requested_storage_buffer = (new_surface.format & RSE::ARRAY_FLAG_USE_STORAGE_BUFFER);
-	const BitField<RD::BufferCreationBits> as_storage_flag = (use_as_storage || requested_storage_buffer) ? RD::BUFFER_CREATION_AS_STORAGE_BIT : 0;
-	const BitField<RD::BufferCreationBits> requested_storage_flag = requested_storage_buffer ? RD::BUFFER_CREATION_AS_STORAGE_BIT : 0;
+	BitField<RD::BufferCreationBits> as_storage_flag = (use_as_storage || requested_storage_buffer) ? RD::BUFFER_CREATION_AS_STORAGE_BIT : 0;
+	BitField<RD::BufferCreationBits> requested_storage_flag = requested_storage_buffer ? RD::BUFFER_CREATION_AS_STORAGE_BIT : 0;
+	if (raytracing_enabled) {
+		// Vertex and index buffers are the input for building acceleration structures.
+		as_storage_flag.set_flag(RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
+		requested_storage_flag.set_flag(RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
+		if (RD::get_singleton()->has_feature(RD::SUPPORTS_BUFFER_DEVICE_ADDRESS)) {
+			// Rays read the indices and UVs of surfaces with alpha scissor.
+			requested_storage_flag.set_flag(RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT);
+		}
+	}
 
 	if (new_surface.vertex_data.size()) {
 		// If we have an uncompressed surface that contains normals, but not tangents, we need to differentiate the array
@@ -519,6 +536,8 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	Mesh::Surface &s = *p_mesh->surfaces[p_surface];
 
+	_raytracing_surface_free(&s);
+
 	if (s.vertex_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(s.vertex_buffer); // Clears arrays as dependency automatically, including all versions.
 	}
@@ -581,6 +600,7 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	const uint8_t *r = p_data.ptr();
 
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
+	_raytracing_surface_changed(mesh->surfaces[p_surface]);
 }
 
 void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
@@ -620,6 +640,7 @@ void RendererRD::MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p
 	const uint8_t *r = p_data.ptr();
 
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->index_buffer, p_offset, data_size, r);
+	_raytracing_surface_changed(mesh->surfaces[p_surface]);
 }
 
 RID MeshStorage::mesh_surface_get_vertex_buffer_rd_rid(RID p_mesh, int p_surface) const {
@@ -1101,7 +1122,11 @@ void MeshStorage::_mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint3
 }
 
 void MeshStorage::_mesh_instance_add_surface_buffer(MeshInstance *mi, Mesh *mesh, MeshInstance::Surface *s, uint32_t p_surface, uint32_t p_buffer_index) {
-	s->vertex_buffer[p_buffer_index] = RD::get_singleton()->vertex_buffer_create(mesh->surfaces[p_surface]->vertex_buffer_size, Vector<uint8_t>(), RD::BUFFER_CREATION_AS_STORAGE_BIT);
+	BitField<RD::BufferCreationBits> creation_bits = RD::BUFFER_CREATION_AS_STORAGE_BIT;
+	if (raytracing_enabled) {
+		creation_bits.set_flag(RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
+	}
+	s->vertex_buffer[p_buffer_index] = RD::get_singleton()->vertex_buffer_create(mesh->surfaces[p_surface]->vertex_buffer_size, Vector<uint8_t>(), creation_bits);
 
 	Vector<RD::Uniform> uniforms;
 	{
@@ -1135,6 +1160,9 @@ void MeshStorage::_mesh_instance_remove_surface(MeshInstance *mi, int p_surface)
 		memfree(surface.versions);
 	}
 	for (uint32_t i = 0; i < 2; i++) {
+		if (surface.blas[i].is_valid()) {
+			RD::get_singleton()->free_rid(surface.blas[i]);
+		}
 		if (surface.vertex_buffer[i].is_valid()) {
 			RD::get_singleton()->free_rid(surface.vertex_buffer[i]);
 		}
@@ -1184,6 +1212,180 @@ void MeshStorage::mesh_instance_check_for_update(RID p_mesh_instance) {
 void MeshStorage::mesh_instance_set_canvas_item_transform(RID p_mesh_instance, const Transform2D &p_transform) {
 	MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
 	mi->canvas_item_transform_2d = p_transform;
+}
+
+/* Hardware raytracing */
+
+RID MeshStorage::_raytracing_blas_create(const Mesh::Surface *p_surface, RID p_vertex_buffer, bool p_static) {
+	if (p_surface->primitive != RSE::PRIMITIVE_TRIANGLES || p_vertex_buffer.is_null() || p_surface->vertex_count == 0) {
+		return RID();
+	}
+	if (p_surface->format & RSE::ARRAY_FLAG_USE_2D_VERTICES) {
+		return RID();
+	}
+
+	// Positions are stored first in the vertex buffer, see _get_vertex_to_attribute_format().
+	RD::AccelerationStructureGeometry geometry;
+	geometry.flags = RD::ACCELERATION_STRUCTURE_GEOMETRY_OPAQUE_BIT;
+	geometry.vertex_buffer = p_vertex_buffer;
+	geometry.vertex_count = p_surface->vertex_count;
+	if (p_surface->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
+		// The positions are relative to the AABB of the surface, which goes into the transform of the instance.
+		// Skinning does not handle compressed positions, so importers do not compress deformed surfaces.
+		if (!raytracing_compressed_positions_supported) {
+			WARN_PRINT_ONCE("The rendering device can't build acceleration structures from 16-bit vertex positions. Meshes with compressed attributes are left out of raytracing.");
+			return RID();
+		}
+		if (!p_static) {
+			return RID();
+		}
+		geometry.vertex_format = RD::DATA_FORMAT_R16G16B16A16_UNORM;
+		geometry.vertex_stride = sizeof(uint16_t) * 4;
+	} else {
+		geometry.vertex_format = RD::DATA_FORMAT_R32G32B32_SFLOAT;
+		geometry.vertex_stride = sizeof(float) * 3;
+	}
+
+	if (p_surface->index_buffer.is_valid() && p_surface->index_count > 0) {
+		if (p_surface->index_count % 3 != 0) {
+			return RID();
+		}
+		geometry.index_buffer = p_surface->index_buffer;
+		geometry.index_count = p_surface->index_count;
+	} else if (p_surface->vertex_count % 3 != 0) {
+		return RID();
+	}
+
+	// Deformed surfaces change all the time. They are built once and then refitted to the new vertices, which is much faster.
+	BitField<RD::AccelerationStructureFlagBits> flags = RD::ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT;
+	if (!p_static) {
+		flags = RD::ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT | RD::ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT;
+	}
+	return RD::get_singleton()->blas_create({ &geometry, 1 }, flags);
+}
+
+void MeshStorage::_raytracing_surface_free(Mesh::Surface *p_surface) {
+	if (p_surface->blas_state == Mesh::Surface::BLAS_STATE_QUEUED) {
+		for (uint32_t i = 0; i < raytracing_blas_queue.size(); i++) {
+			if (raytracing_blas_queue[i] == p_surface) {
+				raytracing_blas_queue[i] = nullptr;
+				break;
+			}
+		}
+	}
+	if (p_surface->blas.is_valid()) {
+		RD::get_singleton()->free_rid(p_surface->blas);
+		p_surface->blas = RID();
+	}
+	p_surface->blas_state = Mesh::Surface::BLAS_STATE_NONE;
+}
+
+void MeshStorage::_raytracing_surface_changed(Mesh::Surface *p_surface) {
+	if (p_surface->blas_state == Mesh::Surface::BLAS_STATE_BUILT) {
+		p_surface->blas_state = Mesh::Surface::BLAS_STATE_QUEUED;
+		raytracing_blas_queue.push_back(p_surface);
+	}
+}
+
+RID MeshStorage::mesh_instance_surface_get_raytracing_blas(RID p_mesh_instance, uint32_t p_surface_index) {
+	MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
+	if (!raytracing_enabled || !mi || p_surface_index >= mi->surfaces.size()) {
+		return RID();
+	}
+
+	MeshInstance::Surface &mis = mi->surfaces[p_surface_index];
+	const uint32_t buffer = mis.current_buffer;
+	if (mis.vertex_buffer[buffer].is_null()) {
+		return RID();
+	}
+
+	if (mis.blas[buffer].is_null()) {
+		mis.blas[buffer] = _raytracing_blas_create(mi->mesh->surfaces[p_surface_index], mis.vertex_buffer[buffer], false);
+		if (mis.blas[buffer].is_null()) {
+			return RID();
+		}
+		mis.blas_last_change[buffer] = UINT64_MAX;
+	}
+
+	if (mis.blas_last_change[buffer] != mis.last_change) {
+		if (RD::get_singleton()->blas_update(mis.blas[buffer]) != OK) {
+			return RID();
+		}
+		mis.blas_last_change[buffer] = mis.last_change;
+	}
+
+	return mis.blas[buffer];
+}
+
+bool MeshStorage::mesh_surface_get_raytracing_attributes(void *p_surface, RaytracingAttributes &r_attributes) const {
+	const Mesh::Surface *s = reinterpret_cast<const Mesh::Surface *>(p_surface);
+	if (!raytracing_enabled || !(s->format & RSE::ARRAY_FORMAT_TEX_UV) || s->attribute_buffer.is_null() || s->vertex_count == 0) {
+		return false;
+	}
+
+	// See _mesh_surface_generate_vertex_format() for the layout. Only the color is stored before the UVs.
+	const uint32_t uv_offset = s->format & RSE::ARRAY_FORMAT_COLOR ? sizeof(uint8_t) * 4 : 0;
+	r_attributes.uv_address = RD::get_singleton()->buffer_get_device_address(s->attribute_buffer) + uv_offset;
+	r_attributes.uv_stride = s->attribute_buffer_size / s->vertex_count;
+	r_attributes.uv_compressed = s->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
+	r_attributes.uv_scaled = s->uv_scale != Vector4();
+	r_attributes.uv_scale = Vector2(s->uv_scale.x, s->uv_scale.y);
+
+	if (s->index_count > 0) {
+		r_attributes.index_address = RD::get_singleton()->buffer_get_device_address(s->index_buffer);
+		r_attributes.index_16_bit = s->vertex_count <= 65536;
+	}
+	return true;
+}
+
+void MeshStorage::raytracing_update() {
+	// The budget is for a frame, however many viewports trace rays in it.
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (frame == raytracing_last_update_frame) {
+		return;
+	}
+	raytracing_last_update_frame = frame;
+
+	uint32_t triangles_left = raytracing_triangles_per_frame;
+	uint32_t position = 0;
+	while (position < raytracing_blas_queue.size()) {
+		Mesh::Surface *s = raytracing_blas_queue[position];
+		if (s != nullptr) {
+			// Always build one surface, so that surfaces larger than the budget are built too.
+			const uint32_t triangles = (s->index_count > 0 ? s->index_count : s->vertex_count) / 3;
+			if (triangles > triangles_left && triangles_left != raytracing_triangles_per_frame) {
+				break;
+			}
+			triangles_left -= MIN(triangles, triangles_left);
+
+			// The surface already has one if its vertices changed. That one is kept in use until it is built again.
+			const bool first_build = s->blas.is_null();
+			if (first_build) {
+				s->blas = _raytracing_blas_create(s, s->vertex_buffer, true);
+			}
+			if (s->blas.is_valid() && RD::get_singleton()->blas_build(s->blas) == OK) {
+				if (first_build) {
+					// Most surfaces are built once, so the memory used for building can be returned.
+					RD::get_singleton()->blas_free_scratch_buffer(s->blas);
+				}
+				s->blas_state = Mesh::Surface::BLAS_STATE_BUILT;
+			} else {
+				if (s->blas.is_valid()) {
+					RD::get_singleton()->free_rid(s->blas);
+					s->blas = RID();
+				}
+				s->blas_state = Mesh::Surface::BLAS_STATE_UNSUPPORTED;
+			}
+		}
+		position++;
+	}
+
+	// What is left waits for the next frame, at the front of the queue.
+	const uint32_t left = raytracing_blas_queue.size() - position;
+	for (uint32_t i = 0; i < left; i++) {
+		raytracing_blas_queue[i] = raytracing_blas_queue[position + i];
+	}
+	raytracing_blas_queue.resize(left);
 }
 
 void MeshStorage::update_mesh_instances() {

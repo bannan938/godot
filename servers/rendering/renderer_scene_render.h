@@ -350,6 +350,23 @@ public:
 
 	virtual void sdfgi_set_debug_probe_select(const Vector3 &p_position, const Vector3 &p_dir) = 0;
 
+	/* Hardware raytracing */
+
+	// What a mesh instance is to rays. Rays choose with their cull mask.
+	enum RaytracingInstanceMask {
+		RAYTRACING_INSTANCE_MASK_VISIBLE = 1 << 0, // Drawn in the view. Not set if it only casts shadows.
+		RAYTRACING_INSTANCE_MASK_SHADOW_CASTER = 1 << 1, // Casts shadows.
+		RAYTRACING_INSTANCE_MASK_MAX = 1 << 2,
+	};
+
+	// The distance that rays can reach in any direction from a visible surface in the next frame of these render buffers, or 0 if no such rays are traced.
+	virtual float raytracing_get_range(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment) { return 0.0; }
+	// The distance that rays can reach towards directional lights with shadows from a visible surface in the next frame of these render buffers, or 0 if no such rays are traced.
+	virtual float raytracing_get_directional_shadow_range(const Ref<RenderSceneBuffers> &p_render_buffers) { return 0.0; }
+	// The mesh instances that rays of the next render_scene() call can hit, or nullptr.
+	// It is an array of RAYTRACING_INSTANCE_MASK_MAX - 1 lists. The instances with mask M are in list M - 1.
+	virtual void raytracing_set_instances(const PagedArray<RenderGeometryInstance *> *p_instances) {}
+
 	virtual void decals_set_filter(RSE::DecalFilter p_filter) = 0;
 	virtual void light_projectors_set_filter(RSE::LightProjectorFilter p_filter) = 0;
 	virtual void lightmaps_set_bicubic_filter(bool p_enable) = 0;

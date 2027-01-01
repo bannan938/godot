@@ -5986,6 +5986,9 @@
 		<constant name="ENV_SSAO_TYPE_GTAO" value="1" enum="EnvironmentSSAOType">
 			Ground-truth ambient occlusion. More accurate and more expensive than ASSAO.
 		</constant>
+		<constant name="ENV_SSAO_TYPE_RAYTRACED" value="2" enum="EnvironmentSSAOType">
+			Ambient occlusion from hardware raytracing. It is not limited to what is on screen. GTAO is used where rays can't be traced.
+		</constant>
 		<constant name="ENV_SSIL_QUALITY_VERY_LOW" value="0" enum="EnvironmentSSILQuality">
 			Lowest quality of screen-space indirect lighting.
 		</constant>

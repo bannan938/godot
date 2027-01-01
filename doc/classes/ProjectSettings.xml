@@ -3009,10 +3009,15 @@
 			Sets the quality of the screen-space ambient occlusion effect. Higher values take more samples and so will result in better quality, at the cost of performance. Setting to [code]Ultra[/code] will use the [member rendering/environment/ssao/adaptive_target] setting.
 		</member>
 		<member name="rendering/environment/ssao/type" type="int" setter="" getter="" default="0">
-			The method used for screen-space ambient occlusion.
+			The method used for ambient occlusion where [member Environment.ssao_enabled] is on.
 			[b]ASSAO[/b] is the method of earlier versions, and the picture is unchanged with it.
 			[b]GTAO[/b] (ground-truth ambient occlusion) follows the shape of the scene more closely and darkens contact areas more evenly, at a higher cost. It is noisier in a single frame and looks best together with TAA or another temporal method. With GTAO, [member rendering/environment/ssao/adaptive_target] has no effect, and the same [member Environment.ssao_intensity] gives a different strength than with ASSAO.
-			[b]Note:[/b] Only supported in the Forward+ rendering method.
+			[b]Raytraced[/b] traces rays against the meshes of the scene with hardware raytracing, so it is not limited to what is on screen. It uses [member Environment.ssao_radius], [member Environment.ssao_intensity] and [member Environment.ssao_power], and [member rendering/environment/ssao/raytraced_rays]. It needs [member rendering/raytracing/enabled] and a graphics card that supports ray queries. Otherwise, and in viewports with more than one view (XR), GTAO is used. Only [MeshInstance3D] geometry that is opaque or cut out by its material occludes. [BaseMaterial3D]s with alpha scissor, alpha hash or depth pre-pass alpha occlude where their albedo texture is solid, except with triplanar mapping. With alpha hash that is where the alpha is at least [code]0.5[/code]. The alpha of vertex colors and deep parallax are not taken into account. [ShaderMaterial]s with alpha scissor, alpha hash, depth pre-pass alpha or [code]discard[/code], materials that move vertices in the shader without the render mode [code]rt_vertex_static[/code] (see [member rendering/raytracing/enabled]), [MultiMeshInstance3D] and particles do not occlude.
+			[b]Note:[/b] Only supported in the Forward+ rendering method. To change it at run-time, call [method RenderingServer.environment_set_ssao_type].
+		</member>
+		<member name="rendering/environment/ssao/raytraced_rays" type="int" setter="" getter="" default="2">
+			The number of rays that each pixel traces in every frame if [member rendering/environment/ssao/type] is [b]Raytraced[/b]. The results of several frames are combined, so low values are enough. Higher values give less noise on moving objects and after fast camera movement, at the cost of performance.
+			[b]Note:[/b] This property is only read when the project starts.
 		</member>
 		<member name="rendering/environment/ssil/adaptive_target" type="float" setter="" getter="" default="0.5">
 			Quality target to use when [member rendering/environment/ssil/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance. When using the adaptive target, the performance cost scales with the complexity of the scene.
@@ -3216,6 +3221,19 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/16_bits" type="bool" setter="" getter="" default="true">
 			Use 16 bits for the directional shadow depth map. Enabling this results in shadows having less precision and may result in shadow acne, but can lead to performance improvements on some devices.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/raytraced" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the shadows of [DirectionalLight3D]s on opaque surfaces are traced against the meshes of the scene with hardware raytracing, in place of reading the shadow maps. Such shadows are sharp where an object touches the surface it stands on, have no shadow acne or peter-panning, and do not depend on [member rendering/lights_and_shadows/directional_shadow/size]. If [member Light3D.light_angular_distance] is greater than [code]0[/code], the shadows get softer with the distance to what casts them. The results of several frames are combined then, so the shadows of fast objects can trail behind them for a few frames.
+			It needs [member rendering/raytracing/enabled], a graphics card that supports ray queries and the Forward+ renderer. Up to 4 lights with shadows are traced in a viewport. The shadow maps are still rendered. They are used for transparent surfaces, volumetric fog, reflection probes, further lights, and viewports with more than one view (XR).
+			The shadow is traced once for each pixel. With MSAA, a pixel on the edge between two surfaces gets one shadow for both.
+			Only opaque [MeshInstance3D] geometry and [BaseMaterial3D]s with alpha scissor, alpha hash or depth pre-pass alpha cast raytraced shadows. The latter cast the shadow of the solid part of their albedo texture. With alpha hash that is where the alpha is at least [code]0.5[/code], so the shadow is not dithered. Surfaces whose material uses triplanar mapping with one of these three, [code]discard[/code], one of these three in a [ShaderMaterial], or moves vertices in the shader without the render mode [code]rt_vertex_static[/code] (see [member rendering/raytracing/enabled]), cast no shadow on opaque surfaces then, and neither do [MultiMeshInstance3D] and particles. Meshes cast shadows from both sides, and [member Light3D.shadow_bias], [member Light3D.shadow_normal_bias] and [member Light3D.shadow_blur] are not used. If several lights have different values of [member Light3D.shadow_caster_mask], a mesh that casts a shadow from one of them casts a raytraced shadow from all of them.
+			[b]Note:[/b] This setting has no effect when using the Mobile or Compatibility renderers.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/raytraced_max_distance" type="float" setter="" getter="" default="200.0">
+			The length of the rays in meters if [member rendering/lights_and_shadows/directional_shadow/raytraced] is [code]true[/code]. What is further away from a surface than this casts no shadow on it. Higher values make more objects outside the view of the camera part of the acceleration structure, at the cost of performance.
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/raytraced_rays" type="int" setter="" getter="" default="1">
+			The number of rays that each pixel traces in every frame for each [DirectionalLight3D] with a [member Light3D.light_angular_distance] greater than [code]0[/code], if [member rendering/lights_and_shadows/directional_shadow/raytraced] is [code]true[/code]. The results of several frames are combined, so low values are enough. Higher values give less noise in soft shadows of moving objects and after fast camera movement, at the cost of performance. Lights with an angular distance of [code]0[/code] always trace one ray.
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/size" type="int" setter="" getter="" default="4096">
 			The directional shadow's size in pixels. Higher values will result in sharper shadows, at the cost of performance. The value is rounded up to the nearest power of 2.
 		</member>
@@ -3330,6 +3348,16 @@
 			If [code]true[/code], [OccluderInstance3D] nodes will be usable for occlusion culling in 3D in the root viewport. In custom viewports, [member Viewport.use_occlusion_culling] must be set to [code]true[/code] instead.
 			[b]Note:[/b] Enabling occlusion culling has a cost on the CPU. Only enable occlusion culling if you actually plan to use it. Large open scenes with few or no objects blocking the view will generally not benefit much from occlusion culling. Large open scenes generally benefit more from mesh LOD and visibility ranges ([member GeometryInstance3D.visibility_range_begin] and [member GeometryInstance3D.visibility_range_end]) compared to occlusion culling.
 			[b]Note:[/b] Due to memory constraints, occlusion culling is not supported by default in Web export templates. It can be enabled by compiling custom Web export templates with [code]module_raycast_enabled=yes[/code].
+		</member>
+		<member name="rendering/raytracing/enabled" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], meshes are prepared for hardware raytracing: their vertex and index buffers can be used to build acceleration structures, which effects such as the raytraced [member rendering/environment/ssao/type] need. Acceleration structures are only built for meshes that such an effect uses, and they use additional video memory.
+			This has no effect if the graphics card or the rendering driver doesn't support ray queries.
+			Rays are traced against the meshes as they are stored, with the poses of skeletons and blend shapes. A surface whose shader writes to [code]VERTEX[/code], [code]POSITION[/code], [code]MODELVIEW_MATRIX[/code] or [code]PROJECTION_MATRIX[/code] is drawn somewhere else than its mesh is, so it is left out of raytracing. With the render mode [code]rt_vertex_static[/code] in the shader, such a surface is part of raytracing with its mesh as it is stored, whatever the shader does to the vertices. This suits shaders that hardly change the shape, such as one that hides parts of a mesh or moves it slightly in depth. A surface that is drawn inside the stored mesh, for example clothing over a part of a body that the shader hides, is shadowed and occluded by that mesh.
+			[b]Note:[/b] Only supported by the Forward+ renderer with the Vulkan rendering driver.
+		</member>
+		<member name="rendering/raytracing/max_triangles_built_per_frame" type="int" setter="" getter="" default="200000">
+			The number of triangles for which acceleration structures are built in one frame, if [member rendering/raytracing/enabled] is on. The acceleration structure of a mesh is built when the mesh is first needed for raytracing, and the mesh is left out of raytracing until then. Lower values spread the work over more frames, which avoids stutter when many new meshes come into view. A mesh that is larger than this value is still built in a single frame.
+			Meshes that are deformed by a skeleton or by blend shapes are not counted. They are built when they are first needed, and updated in every frame in which they change.
 		</member>
 		<member name="rendering/reflections/reflection_atlas/reflection_count" type="int" setter="" getter="" default="64">
 			Number of cubemaps to store in the reflection atlas. The number of [ReflectionProbe]s in a scene will be limited by this amount. A higher number requires more VRAM.

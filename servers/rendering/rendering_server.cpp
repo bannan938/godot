@@ -3159,6 +3159,7 @@ void RenderingServer::_bind_methods() {
 
 	BIND_ENUM_CONSTANT(RSE::ENV_SSAO_TYPE_ASSAO);
 	BIND_ENUM_CONSTANT(RSE::ENV_SSAO_TYPE_GTAO);
+	BIND_ENUM_CONSTANT(RSE::ENV_SSAO_TYPE_RAYTRACED);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_SSIL_QUALITY_VERY_LOW);
 	BIND_ENUM_CONSTANT(RSE::ENV_SSIL_QUALITY_LOW);
@@ -3717,6 +3718,9 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality", PROPERTY_HINT_ENUM, "Hard (Fastest),Soft Very Low (Faster),Soft Low (Fast),Soft Medium (Average),Soft High (Slow),Soft Ultra (Slowest)"), 2);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile", 0);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/16_bits", true);
+	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/raytraced", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/raytraced_rays", PROPERTY_HINT_RANGE, "1,8,1"), 1);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/directional_shadow/raytraced_max_distance", PROPERTY_HINT_RANGE, "1,4096,0.1,or_greater,suffix:m"), 200.0);
 	GLOBAL_DEF_RST("rendering/lights_and_shadows/directional_shadow/stagger_far_splits", false);
 
 	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/lights_and_shadows/multi_bounce_occlusion/enabled"), false);
@@ -3769,8 +3773,12 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/camera/depth_of_field/depth_of_field_bokeh_quality", PROPERTY_HINT_ENUM, "Very Low (Fastest),Low (Fast),Medium (Average),High (Slow)"), 1);
 	GLOBAL_DEF("rendering/camera/depth_of_field/depth_of_field_use_jitter", false);
 
+	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/raytracing/enabled"), false);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/raytracing/max_triangles_built_per_frame", PROPERTY_HINT_RANGE, "1000,10000000,1000,or_greater"), 200000);
+
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/environment/ssao/raytraced_rays", PROPERTY_HINT_RANGE, "1,8,1"), 2);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssao/quality", PROPERTY_HINT_ENUM, "Very Low (Fast),Low (Fast),Medium (Average),High (Slow),Ultra (Custom)"), 2);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssao/type", PROPERTY_HINT_ENUM, "ASSAO (Fast),GTAO (Average)"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssao/type", PROPERTY_HINT_ENUM, "ASSAO (Fast),GTAO (Average),Raytraced (Slow)"), 0);
 	GLOBAL_DEF("rendering/environment/ssao/half_size", true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/ssao/adaptive_target", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), 0.5);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssao/blur_passes", PROPERTY_HINT_RANGE, "0,6"), 2);
