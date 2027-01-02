@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/os/mutex.h"
 #include "core/string/translation.h"
 #include "core/string/translation_domain.h"
 
@@ -47,6 +48,7 @@ class TranslationServer : public Object {
 #endif // TOOLS_ENABLED
 	HashMap<StringName, Ref<TranslationDomain>> custom_domains;
 
+	mutable Mutex locale_compare_mutex;
 	mutable HashMap<String, int> locale_compare_cache;
 
 	static inline TranslationServer *singleton = nullptr;

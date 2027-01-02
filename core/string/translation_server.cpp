@@ -325,6 +325,9 @@ int TranslationServer::compare_locales(const String &p_locale_a, const String &p
 	}
 
 	const String cache_key = p_locale_a + "|" + p_locale_b;
+
+	// Messages can be translated from several threads at the same time.
+	MutexLock lock(locale_compare_mutex);
 	const int *cached_result = locale_compare_cache.getptr(cache_key);
 	if (cached_result) {
 		return *cached_result;
