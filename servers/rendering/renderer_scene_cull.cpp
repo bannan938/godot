@@ -761,6 +761,8 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 				geom->geometry_instance->set_material_overlay(instance->material_overlay);
 				geom->geometry_instance->set_surface_materials(instance->materials);
 				geom->geometry_instance->set_transform(instance->transform, instance->aabb, instance->transformed_aabb);
+				// A new geometry instance was not drawn before, so it has no previous transform to take motion vectors from.
+				instance->teleported = true;
 				geom->geometry_instance->set_layer_mask(instance->layer_mask);
 				geom->geometry_instance->set_pivot_data(instance->sorting_offset, instance->use_aabb_center);
 				geom->geometry_instance->set_lod_bias(instance->lod_bias);
@@ -923,6 +925,8 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 		ERR_FAIL_NULL(scenario);
 
 		instance->scenario = scenario;
+		// The instance was not drawn while it was outside of a scenario, so its previous transform is not valid for motion vectors.
+		instance->teleported = true;
 
 		scenario->instances.add(&instance->scenario_item);
 
@@ -1099,6 +1103,8 @@ void RendererSceneCull::instance_set_visible(RID p_instance, bool p_visible) {
 	instance->visible = p_visible;
 
 	if (p_visible) {
+		// The instance was not drawn while it was hidden, so its previous transform is not valid for motion vectors.
+		instance->teleported = true;
 		if (instance->scenario != nullptr) {
 			_instance_queue_update(instance, true, false);
 		}
