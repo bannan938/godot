@@ -127,6 +127,7 @@ private:
 		};
 
 		ShaderCompiler compiler;
+		Mutex compiler_mutex; // Shaders may be compiled on several threads.
 		VolumetricFogShaderRD shader;
 		RID volume_ubo;
 

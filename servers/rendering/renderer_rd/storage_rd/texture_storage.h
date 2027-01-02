@@ -536,6 +536,7 @@ private:
 	struct TextureBlitShader {
 		TexBlitShaderRD shader;
 		ShaderCompiler compiler;
+		Mutex compiler_mutex; // Shaders may be compiled on several threads.
 
 		bool initialized = false;
 		RID default_shader;

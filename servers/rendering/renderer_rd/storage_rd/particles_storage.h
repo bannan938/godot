@@ -294,6 +294,7 @@ private:
 
 		ParticlesShaderRD shader;
 		ShaderCompiler compiler;
+		Mutex compiler_mutex; // Shaders may be compiled on several threads.
 
 		RID default_shader;
 		RID default_material;
