@@ -416,6 +416,13 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 						}
 					}
 
+					if (waiting_on_task->status != THREAD_LOAD_IN_PROGRESS) {
+						// What that thread waited for is finished, it only has not noticed yet.
+						// It is going to make progress, so this is neither a cycle nor a reason to yield.
+						waiting_on_task = nullptr;
+						break;
+					}
+
 					// Record the cycle so we can determine whether we should be the one
 					// to break it or not.
 					int next_thread = waiting_on_task->thread_index;
