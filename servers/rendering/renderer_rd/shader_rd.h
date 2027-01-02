@@ -83,6 +83,8 @@ private:
 		Vector<CharString> custom_defines;
 		Vector<WorkerThreadPool::GroupID> group_compilation_tasks;
 		Vector<bool> group_loaded_from_cache;
+		// Whether the variants of each group were started since the version was initialized.
+		Vector<bool> group_started;
 		// The number of variants of each group that a compilation task has not finished yet.
 		Vector<uint32_t> group_variants_left;
 
