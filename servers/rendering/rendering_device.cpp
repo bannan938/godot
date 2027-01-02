@@ -957,17 +957,18 @@ RDD::MemoryAllocationType RenderingDevice::_get_buffer_alloc_type(bool p_has_ini
 
 RenderingDevice::Buffer *RenderingDevice::_get_buffer_from_owner(RID p_buffer) {
 	Buffer *buffer = nullptr;
-	if (vertex_buffer_owner.owns(p_buffer)) {
+	// Every check takes a lock, so start with the types that are updated each frame.
+	if (storage_buffer_owner.owns(p_buffer)) {
+		buffer = storage_buffer_owner.get_or_null(p_buffer);
+	} else if (uniform_buffer_owner.owns(p_buffer)) {
+		buffer = uniform_buffer_owner.get_or_null(p_buffer);
+	} else if (vertex_buffer_owner.owns(p_buffer)) {
 		buffer = vertex_buffer_owner.get_or_null(p_buffer);
 	} else if (index_buffer_owner.owns(p_buffer)) {
 		buffer = index_buffer_owner.get_or_null(p_buffer);
-	} else if (uniform_buffer_owner.owns(p_buffer)) {
-		buffer = uniform_buffer_owner.get_or_null(p_buffer);
 	} else if (texture_buffer_owner.owns(p_buffer)) {
 		DEV_ASSERT(false && "FIXME: Broken.");
 		//buffer = texture_buffer_owner.get_or_null(p_buffer)->buffer;
-	} else if (storage_buffer_owner.owns(p_buffer)) {
-		buffer = storage_buffer_owner.get_or_null(p_buffer);
 	}
 	return buffer;
 }
