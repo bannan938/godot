@@ -632,6 +632,14 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 			}
 		}
 
+		if (!write_usage && !driver_buffers_require_transitions && resource_tracker->buffer_driver_id.id != 0 && search_tracker->write_command_or_list_index >= 0) {
+			// Commands that read a buffer are only ordered after the command that wrote it, not among themselves, so any of them can be
+			// the first to run after the write. Each one makes the write visible to its own access. Drivers that require transitions
+			// don't need this, as a read with another usage counts as a write there and the reads after it are ordered.
+			r_command->memory_barrier.src_access = r_command->memory_barrier.src_access | search_tracker->write_access;
+			r_command->memory_barrier.dst_access = r_command->memory_barrier.dst_access | new_usage_access;
+		}
+
 		// Always update the access of the tracker according to the latest usage.
 		resource_tracker->usage_access = new_usage_access;
 
@@ -699,6 +707,8 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 		}
 
 		if (write_usage) {
+			search_tracker->write_access = new_usage_access;
+
 			bool use_write_list = resource_has_parent || write_usage_has_partial_coverage;
 			if (use_write_list) {
 				if (!search_tracker->write_command_list_enabled && search_tracker->write_command_or_list_index >= 0) {
