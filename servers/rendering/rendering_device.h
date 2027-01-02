@@ -1250,8 +1250,12 @@ private:
 	size_t pipeline_cache_size = 0;
 	String pipeline_cache_file_path;
 	WorkerThreadPool::TaskID pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
+	// Guards the two members above and the cache data of the driver. Pipelines are created on several threads, and copying
+	// the cache out of the driver takes long, so this must not be the mutex of the device, which drawing needs.
+	BinaryMutex pipeline_cache_mutex;
 
 	Vector<uint8_t> _load_pipeline_cache();
+	bool _pipeline_cache_needs_save(bool p_closing);
 	static void _save_pipeline_cache(void *p_data);
 
 	struct ComputePipeline {

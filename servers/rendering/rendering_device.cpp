@@ -8964,58 +8964,69 @@ Vector<uint8_t> RenderingDevice::_load_pipeline_cache() {
 	}
 }
 
+bool RenderingDevice::_pipeline_cache_needs_save(bool p_closing) {
+	// The caller holds pipeline_cache_mutex.
+	bool still_saving = pipeline_cache_save_task != WorkerThreadPool::INVALID_TASK_ID && !WorkerThreadPool::get_singleton()->is_task_completed(pipeline_cache_save_task);
+	if (still_saving) {
+		// We can't save until the currently running save is done. We'll retry next time; worst case, we'll save when exiting.
+		return false;
+	}
+
+	size_t new_pipelines_cache_size = driver->pipeline_cache_query_size();
+	ERR_FAIL_COND_V(!new_pipelines_cache_size, false);
+	size_t difference = new_pipelines_cache_size - pipeline_cache_size;
+
+	bool must_save = false;
+
+	if (p_closing) {
+		must_save = difference > 0;
+	} else {
+		float save_interval = GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_chunk_size_mb");
+		must_save = difference > 0 && difference / (1024.0f * 1024.0f) >= save_interval;
+	}
+
+	if (must_save) {
+		pipeline_cache_size = new_pipelines_cache_size;
+	}
+
+	return must_save;
+}
+
 void RenderingDevice::update_pipeline_cache(bool p_closing) {
 	ERR_FAIL_COND(!pipeline_cache_enabled);
 
-	_THREAD_SAFE_METHOD_
-
-	{
-		bool still_saving = pipeline_cache_save_task != WorkerThreadPool::INVALID_TASK_ID && !WorkerThreadPool::get_singleton()->is_task_completed(pipeline_cache_save_task);
-		if (still_saving) {
-			if (p_closing) {
-				WorkerThreadPool::get_singleton()->wait_for_task_completion(pipeline_cache_save_task);
-				pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
-			} else {
-				// We can't save until the currently running save is done. We'll retry next time; worst case, we'll save when exiting.
-				return;
-			}
-		}
-	}
-
-	{
-		size_t new_pipelines_cache_size = driver->pipeline_cache_query_size();
-		ERR_FAIL_COND(!new_pipelines_cache_size);
-		size_t difference = new_pipelines_cache_size - pipeline_cache_size;
-
-		bool must_save = false;
-
-		if (p_closing) {
-			must_save = difference > 0;
-		} else {
-			float save_interval = GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_chunk_size_mb");
-			must_save = difference > 0 && difference / (1024.0f * 1024.0f) >= save_interval;
-		}
-
-		if (must_save) {
-			pipeline_cache_size = new_pipelines_cache_size;
-		} else {
-			return;
-		}
-	}
-
 	if (p_closing) {
-		_save_pipeline_cache(this);
-	} else {
-		pipeline_cache_save_task = WorkerThreadPool::get_singleton()->add_native_task(&_save_pipeline_cache, this, false, "PipelineCacheSave");
+		// The save task takes the mutex, so it must not be held while waiting for it. No pipeline is created anymore at this point.
+		pipeline_cache_mutex.lock();
+		WorkerThreadPool::TaskID save_task = pipeline_cache_save_task;
+		pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
+		pipeline_cache_mutex.unlock();
+		if (save_task != WorkerThreadPool::INVALID_TASK_ID) {
+			WorkerThreadPool::get_singleton()->wait_for_task_completion(save_task);
+		}
+
+		pipeline_cache_mutex.lock();
+		bool must_save = _pipeline_cache_needs_save(true);
+		pipeline_cache_mutex.unlock();
+		if (must_save) {
+			_save_pipeline_cache(this);
+		}
+	} else if (pipeline_cache_mutex.try_lock()) {
+		// If the mutex is taken, a save is copying the cache, or another thread is doing this same check. The thread that draws
+		// may be the one creating the pipeline, so do not wait; the next pipeline tries again, and closing saves in any case.
+		if (_pipeline_cache_needs_save(false)) {
+			pipeline_cache_save_task = WorkerThreadPool::get_singleton()->add_native_task(&_save_pipeline_cache, this, false, "PipelineCacheSave");
+		}
+		pipeline_cache_mutex.unlock();
 	}
 }
 
 void RenderingDevice::_save_pipeline_cache(void *p_data) {
 	RenderingDevice *self = static_cast<RenderingDevice *>(p_data);
 
-	self->_thread_safe_.lock();
+	self->pipeline_cache_mutex.lock();
 	Vector<uint8_t> cache_blob = self->driver->pipeline_cache_serialize();
-	self->_thread_safe_.unlock();
+	self->pipeline_cache_mutex.unlock();
 
 	if (cache_blob.is_empty()) {
 		return;
