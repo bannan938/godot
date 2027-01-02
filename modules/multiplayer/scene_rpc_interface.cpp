@@ -39,6 +39,7 @@
 #include "scene/main/node.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "scene/scene_string_names.h"
 
 // The RPC meta is composed by a single byte that contains (starting from the least significant bit):
 // - `NetworkCommands` in the first four bits.
@@ -102,6 +103,10 @@ void SceneRPCInterface::_parse_rpc_config(const Variant &p_config, bool p_for_no
 	}
 }
 
+void SceneRPCInterface::_remove_node_config(ObjectID p_oid) {
+	rpc_cache.erase(p_oid);
+}
+
 const SceneRPCInterface::RPCConfigCache &SceneRPCInterface::_get_node_config(const Node *p_node) {
 	const ObjectID oid = p_node->get_instance_id();
 	if (rpc_cache.has(oid)) {
@@ -113,6 +118,7 @@ const SceneRPCInterface::RPCConfigCache &SceneRPCInterface::_get_node_config(con
 		_parse_rpc_config(p_node->get_script_instance()->get_rpc_config(), false, cache);
 	}
 	rpc_cache[oid] = cache;
+	const_cast<Node *>(p_node)->connect(SceneStringName(tree_exited), callable_mp(this, &SceneRPCInterface::_remove_node_config).bind(oid), Object::CONNECT_ONE_SHOT);
 	return rpc_cache[oid];
 }
 
@@ -245,7 +251,7 @@ void SceneRPCInterface::_process_rpc(Node *p_node, const uint16_t p_rpc_method_i
 	// Check that remote can call the RPC on this node.
 	const RPCConfigCache &cache_config = _get_node_config(p_node);
 	ERR_FAIL_COND(!cache_config.configs.has(p_rpc_method_id));
-	const RPCConfig &config = cache_config.configs[p_rpc_method_id];
+	const RPCConfig config = cache_config.configs[p_rpc_method_id]; // A copy, as the called method can remove the node from the tree.
 
 	bool can_call = false;
 	switch (config.rpc_mode) {
@@ -484,7 +490,7 @@ Error SceneRPCInterface::rpcp(Object *p_obj, int p_peer_id, const StringName &p_
 	uint16_t rpc_id = config_cache.ids.has(p_method) ? config_cache.ids[p_method] : UINT16_MAX;
 	ERR_FAIL_COND_V_MSG(rpc_id == UINT16_MAX, ERR_INVALID_PARAMETER,
 			vformat("Unable to get the RPC configuration for the function \"%s\" at path: \"%s\". This happens when the method is missing or not marked for RPCs in the local script.", p_method, node->get_path()));
-	const RPCConfig &config = config_cache.configs[rpc_id];
+	const RPCConfig config = config_cache.configs[rpc_id]; // A copy, as the called method can remove the node from the tree.
 
 	ERR_FAIL_COND_V_MSG(p_peer_id == caller_id && !config.call_local, ERR_INVALID_PARAMETER, "RPC '" + p_method + "' on yourself is not allowed by selected mode.");
 
