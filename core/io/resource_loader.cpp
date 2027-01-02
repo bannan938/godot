@@ -32,7 +32,6 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
-#include "core/core_bind.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/resource_importer.h"
@@ -1024,10 +1023,6 @@ Ref<Resource> ResourceLoader::_load_complete(LoadToken &p_load_token, Error *r_e
 	return _load_complete_inner(p_load_token, r_error, thread_load_lock);
 }
 
-void ResourceLoader::set_is_import_thread(bool p_import_thread) {
-	import_thread = p_import_thread;
-}
-
 void ResourceLoader::notify_load_error(const String &p_err) {
 	if (err_notify) {
 		MessageQueue::get_main_singleton()->push_callable(callable_mp_static(err_notify).bind(p_err));
@@ -1143,25 +1138,13 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 			p_thread_load_lock.temp_unlock();
 
 			// A leaf task being awaited => Propagate the resource changed connections.
-			if (Thread::is_main_thread()) {
-				// On the main thread it's safe to migrate the connections to the standard signal mechanism.
+			// Signals are thread-safe, so any thread can migrate them to the standard signal mechanism.
+			{
+				// Checking and connecting is not atomic, so threads that collect the same load must not do it at once.
+				MutexLock connections_lock(resource_changed_connections_mutex);
 				for (const ThreadLoadTask::ResourceChangedConnection &rcc : load_task_ptr->resource_changed_connections) {
 					if (rcc.callable.is_valid()) {
 						rcc.source->connect_changed(rcc.callable, rcc.flags);
-					}
-				}
-			} else {
-				// On non-main threads, we have to queue and call it done when processed.
-				if (!load_task_ptr->resource_changed_connections.is_empty()) {
-					for (const ThreadLoadTask::ResourceChangedConnection &rcc : load_task_ptr->resource_changed_connections) {
-						if (rcc.callable.is_valid()) {
-							MessageQueue::get_main_singleton()->push_callable(callable_mp(rcc.source, &Resource::connect_changed).bind(rcc.callable, rcc.flags));
-						}
-					}
-					if (!import_thread) { // Main thread is blocked by initial resource reimport, do not wait.
-						CoreBind::Semaphore done;
-						MessageQueue::get_main_singleton()->push_callable(callable_mp(&done, &CoreBind::Semaphore::post).bind(1));
-						done.wait();
 					}
 				}
 			}
@@ -1800,7 +1783,6 @@ bool ResourceLoader::create_missing_resources_if_class_unavailable = false;
 bool ResourceLoader::abort_on_missing_resource = true;
 bool ResourceLoader::timestamp_on_load = false;
 
-thread_local bool ResourceLoader::import_thread = false;
 thread_local int ResourceLoader::load_nesting = 0;
 thread_local HashMap<int, HashMap<String, Ref<Resource>>> ResourceLoader::res_ref_overrides;
 thread_local ResourceLoader::ThreadLoadTask *ResourceLoader::curr_load_task = nullptr;
@@ -1812,6 +1794,7 @@ SafeBinaryMutex<ResourceLoader::BINARY_MUTEX_TAG> &_get_res_loader_mutex() {
 template <>
 thread_local SafeBinaryMutex<ResourceLoader::BINARY_MUTEX_TAG>::TLSData SafeBinaryMutex<ResourceLoader::BINARY_MUTEX_TAG>::tls_data(_get_res_loader_mutex());
 SafeBinaryMutex<ResourceLoader::BINARY_MUTEX_TAG> ResourceLoader::thread_load_mutex;
+Mutex ResourceLoader::resource_changed_connections_mutex;
 HashMap<String, ResourceLoader::ThreadLoadTask> ResourceLoader::thread_load_tasks;
 HashMap<int, String> ResourceLoader::thread_waiting_on;
 LocalVector<int> ResourceLoader::yielders;

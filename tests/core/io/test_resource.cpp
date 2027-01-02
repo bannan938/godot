@@ -35,8 +35,13 @@ TEST_FORCE_LINK(test_resource)
 #include "core/io/resource.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/object/message_queue.h"
+#include "core/object/worker_thread_pool.h"
+#include "core/os/os.h"
 #include "scene/main/node.h"
+#include "tests/test_tools.h"
 #include "tests/test_utils.h"
 
 #include <functional>
@@ -569,6 +574,113 @@ TEST_CASE("[Resource] Saving and loading") {
 	CHECK_MESSAGE(
 			loaded_child_resource_text->get_name() == "I'm a child resource",
 			"The loaded child resource name should be equal to the expected value.");
+}
+
+class ChangedConnectionTestResource : public Resource {
+	GDCLASS(ChangedConnectionTestResource, Resource)
+
+	Ref<Resource> child;
+
+	void _child_changed() {}
+
+protected:
+	static void _bind_methods() {
+		ClassDB::bind_method(D_METHOD("set_child", "child"), &ChangedConnectionTestResource::set_child);
+		ClassDB::bind_method(D_METHOD("get_child"), &ChangedConnectionTestResource::get_child);
+		ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "child", PROPERTY_HINT_RESOURCE_TYPE, "Resource"), "set_child", "get_child");
+	}
+
+public:
+	void set_child(const Ref<Resource> &p_child) {
+		child = p_child;
+		if (child.is_valid()) {
+			child->connect_changed(callable_mp(this, &ChangedConnectionTestResource::_child_changed));
+		}
+	}
+
+	Ref<Resource> get_child() const {
+		return child;
+	}
+
+	int get_child_connection_count() const {
+		if (child.is_null()) {
+			return 0;
+		}
+		List<Connection> connections;
+		child->get_signal_connection_list(CoreStringName(changed), &connections);
+		return connections.size();
+	}
+};
+
+struct ChangedConnectionTestData {
+	String path;
+	Ref<Resource> resources[8];
+};
+
+static void changed_connection_test_load(void *p_userdata, uint32_t p_index) {
+	ChangedConnectionTestData *data = static_cast<ChangedConnectionTestData *>(p_userdata);
+	data->resources[p_index] = ResourceLoader::load(data->path);
+}
+
+static String changed_connection_test_save(const String &p_file) {
+	if (!ClassDB::class_exists("ChangedConnectionTestResource")) {
+		GDREGISTER_CLASS(ChangedConnectionTestResource);
+	}
+	Ref<ChangedConnectionTestResource> resource = memnew(ChangedConnectionTestResource);
+	resource->set_child(memnew(Resource));
+	const String path = TestUtils::get_temp_path(p_file);
+	ResourceSaver::save(resource, path);
+	return path;
+}
+
+TEST_CASE("[Resource] Loading in a WorkerThreadPool task while the main thread does not flush its message queue") {
+	ChangedConnectionTestData data;
+	data.path = changed_connection_test_save("changed_connection.tres");
+
+	WorkerThreadPool::GroupID group = WorkerThreadPool::get_singleton()->add_native_group_task(&changed_connection_test_load, &data, 1, -1, true);
+	// This stands for a main thread that waits for the task, but with a time limit.
+	uint64_t start = OS::get_singleton()->get_ticks_msec();
+	while (!WorkerThreadPool::get_singleton()->is_group_task_completed(group) && OS::get_singleton()->get_ticks_msec() - start < 10000) {
+		OS::get_singleton()->delay_usec(1000);
+	}
+	bool completed = WorkerThreadPool::get_singleton()->is_group_task_completed(group);
+	CHECK_MESSAGE(completed, "The load should end without the main thread flushing its message queue.");
+	if (!completed) {
+		// The load waits for the message queue of the main thread.
+		while (!WorkerThreadPool::get_singleton()->is_group_task_completed(group)) {
+			MessageQueue::get_main_singleton()->flush();
+			OS::get_singleton()->delay_usec(1000);
+		}
+	}
+	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group);
+
+	Ref<ChangedConnectionTestResource> loaded = data.resources[0];
+	REQUIRE(loaded.is_valid());
+	CHECK_MESSAGE(loaded->get_child_connection_count() == 1, "The connection made during the load should exist when the load returns.");
+}
+
+TEST_CASE("[Resource] Loading the same resource in several WorkerThreadPool tasks at once") {
+	ErrorDetector error_detector;
+	bool connected_once = true;
+	bool same_resource = true;
+	for (int i = 0; i < 200; i++) {
+		ChangedConnectionTestData data;
+		// A new path each time, so that no load finds the resource in the cache.
+		data.path = changed_connection_test_save(vformat("changed_connection_%d.tres", i));
+
+		WorkerThreadPool::GroupID group = WorkerThreadPool::get_singleton()->add_native_group_task(&changed_connection_test_load, &data, 8, -1, true);
+		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group);
+
+		Ref<ChangedConnectionTestResource> loaded = data.resources[0];
+		REQUIRE(loaded.is_valid());
+		connected_once = connected_once && loaded->get_child_connection_count() == 1;
+		for (int j = 1; j < 8; j++) {
+			same_resource = same_resource && data.resources[j] == loaded;
+		}
+	}
+	CHECK_MESSAGE(connected_once, "The connection made during the load should exist once.");
+	CHECK_MESSAGE(same_resource, "Every task should get the same resource.");
+	CHECK_MESSAGE(!error_detector.has_error, "No load should print an error.");
 }
 
 TEST_CASE("[Resource] Breaking circular references on save") {
