@@ -356,4 +356,45 @@ TEST_CASE("[WorkerThreadPool] Yield in a task that runs on top of a yielding tas
 	memdelete(pool);
 }
 
+static BinaryMutex needed_mutex;
+static SafeNumeric<uint32_t> blocked_threads;
+
+static void static_locking_task(void *p_arg) {
+	blocked_threads.increment();
+	MutexLock lock(needed_mutex);
+}
+
+TEST_CASE("[WorkerThreadPool] Help with a group while all pool threads wait for a lock") {
+	const int num_threads = WorkerThreadPool::get_singleton()->get_thread_count();
+	const int element_count = 20;
+	counter.clear();
+	counter.resize(element_count);
+	blocked_threads.set(0);
+
+	LocalVector<WorkerThreadPool::TaskID> task_ids;
+	needed_mutex.lock();
+	for (int i = 0; i < num_threads; i++) {
+		task_ids.push_back(WorkerThreadPool::get_singleton()->add_native_task(static_locking_task, nullptr, true));
+	}
+	while (blocked_threads.get() != (uint32_t)num_threads) {
+		OS::get_singleton()->delay_usec(1);
+	}
+
+	WorkerThreadPool::GroupID group_id = WorkerThreadPool::get_singleton()->add_native_group_task(static_group_test, nullptr, element_count, -1, true);
+	WorkerThreadPool::get_singleton()->help_with_group_task(group_id);
+
+	bool all_run_once = true;
+	for (int i = 0; i < element_count; i++) {
+		all_run_once &= counter[i].get() == 1;
+	}
+	CHECK_MESSAGE(all_run_once, "The calling thread should have processed every element once.");
+	CHECK(WorkerThreadPool::get_singleton()->is_group_task_completed(group_id));
+
+	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_id);
+	needed_mutex.unlock();
+	for (WorkerThreadPool::TaskID task_id : task_ids) {
+		WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id);
+	}
+}
+
 } // namespace TestWorkerThreadPool
