@@ -1246,9 +1246,11 @@ int32_t godotsharp_dictionary_count(const Dictionary *p_self) {
 	return p_self->size();
 }
 
-void godotsharp_dictionary_key_value_pair_at(const Dictionary *p_self, int32_t p_index, Variant *r_key, Variant *r_value) {
-	memnew_placement(r_key, Variant(p_self->get_key_at_index(p_index)));
-	memnew_placement(r_value, Variant(p_self->get_value_at_index(p_index)));
+bool godotsharp_dictionary_next_key_value_pair(const Dictionary *p_self, int32_t p_index, int32_t *r_size, uint64_t *r_order_version, Dictionary::ConstIterator *r_position, Variant *r_key, Variant *r_value) {
+	static_assert(sizeof(Dictionary::ConstIterator) == sizeof(void *), "C# passes the position as an IntPtr.");
+	memnew_placement(r_key, Variant());
+	memnew_placement(r_value, Variant());
+	return p_self->next_entry(p_index, *r_size, *r_order_version, *r_position, *r_key, *r_value);
 }
 
 void godotsharp_dictionary_add(Dictionary *p_self, const Variant *p_key, const Variant *p_value) {
@@ -1754,7 +1756,7 @@ static const void *unmanaged_callbacks[]{
 	(void *)godotsharp_dictionary_keys,
 	(void *)godotsharp_dictionary_values,
 	(void *)godotsharp_dictionary_count,
-	(void *)godotsharp_dictionary_key_value_pair_at,
+	(void *)godotsharp_dictionary_next_key_value_pair,
 	(void *)godotsharp_dictionary_add,
 	(void *)godotsharp_dictionary_clear,
 	(void *)godotsharp_dictionary_contains_key,

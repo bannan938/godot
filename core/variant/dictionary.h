@@ -102,6 +102,7 @@ public:
 
 	void assign(const Dictionary &p_dictionary);
 	const Variant *next(const Variant *p_key = nullptr) const;
+	bool next_entry(int p_index, int &r_size, uint64_t &r_order_version, ConstIterator &r_position, Variant &r_key, Variant &r_value) const;
 
 	Array keys() const;
 	Array values() const;
