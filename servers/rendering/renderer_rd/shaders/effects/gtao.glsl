@@ -296,8 +296,8 @@ void generate_GTAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 	// The view rays of an orthogonal camera are parallel.
 	vec3 view_dir = params.is_orthogonal ? vec3(0.0, 0.0, -1.0) : normalize(-pix_center_pos);
 
-	if (pix_z >= GTAO_MAX_DEPTH) {
-		// Skip GTAO calculation if pixel is too far away
+	if (pix_z >= GTAO_MAX_DEPTH || pix_center_pos.z * params.fade_out_mul + params.fade_out_add <= 0.0) {
+		// Skip GTAO calculation if pixel is too far away, or beyond the fade-out distance, where the result is multiplied by zero.
 		r_shadow_term = 1.0;
 		r_edges = edgesLRTB;
 		r_weight = 1.0;
