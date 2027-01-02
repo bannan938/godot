@@ -941,6 +941,167 @@ TEST_CASE("[Resource] Threaded loads of three resources that depend on each othe
 	ResourceLoader::remove_resource_format_loader(loader);
 }
 
+struct ThreadedGetTestData {
+	String path;
+	Ref<Resource> resource;
+	Error error = FAILED;
+	SafeFlag done;
+};
+
+static void threaded_get_test_get(void *p_userdata) {
+	ThreadedGetTestData *data = static_cast<ThreadedGetTestData *>(p_userdata);
+	data->resource = ResourceLoader::load_threaded_get(data->path, &data->error);
+	data->done.set();
+}
+
+TEST_CASE("[Resource] Getting a threaded load that ignores the cache while another load of the path runs") {
+	Ref<GatedTestLoader> loader = memnew(GatedTestLoader);
+	ResourceLoader::add_resource_format_loader(loader);
+	const String path = "res://ignore_cache.gated_test";
+
+	// The first load of the path, held inside the loader.
+	OutsideThreadLoadTestData first;
+	first.path = path;
+	Thread first_thread;
+	first_thread.start(&outside_thread_test_load, &first);
+	while (loader->load_count.get() < 1) {
+		OS::get_singleton()->delay_usec(1000);
+	}
+	// A second load of the same path that must not share the first one, held as well.
+	CHECK(ResourceLoader::load_threaded_request(path, "", false, ResourceFormatLoader::CACHE_MODE_IGNORE) == OK);
+	while (loader->load_count.get() < 2) {
+		OS::get_singleton()->delay_usec(1000);
+	}
+
+	ThreadedGetTestData get;
+	get.path = path;
+	Thread get_thread;
+	get_thread.start(&threaded_get_test_get, &get);
+	OS::get_singleton()->delay_usec(200000);
+	const bool returned_early = get.done.is_set();
+
+	loader->gate.post(2);
+	first_thread.wait_to_finish();
+	get_thread.wait_to_finish();
+
+	CHECK_MESSAGE(!returned_early, "load_threaded_get() should wait for the load to finish.");
+	CHECK_MESSAGE(get.error == OK, "The load should succeed.");
+	CHECK_MESSAGE(get.resource.is_valid(), "load_threaded_get() should return the resource.");
+	CHECK_MESSAGE(get.resource != first.resource, "A load that ignores the cache should give its own resource.");
+	CHECK_MESSAGE(loader->load_count.get() == 2, "Each of the two loads should run once.");
+
+	// Let the pool task of the second load end before the loader goes away.
+	OS::get_singleton()->delay_usec(100000);
+	ResourceLoader::remove_resource_format_loader(loader);
+}
+
+// A loader for a cycle that goes through a load that ignores the cache: that load of "ignored" needs
+// "other", and "other" gets the ignoring load with load_threaded_get().
+class IgnoredCycleTestLoader : public ResourceFormatLoader {
+	GDSOFTCLASS(IgnoredCycleTestLoader, ResourceFormatLoader);
+
+public:
+	String ignored_path;
+	String other_path;
+	SafeNumeric<uint32_t> ignored_loads;
+	SafeNumeric<uint32_t> entered;
+	int ignored_thread_index = -1;
+	int other_thread_index = -1;
+	Semaphore first_gate;
+	Semaphore ignored_gate;
+	Semaphore other_gate;
+
+	virtual Ref<Resource> load(const String &p_path, const String &p_original_path = "", Error *r_error = nullptr, bool p_use_sub_threads = false, float *r_progress = nullptr, CacheMode p_cache_mode = CACHE_MODE_REUSE) override {
+		if (r_error) {
+			*r_error = OK;
+		}
+		if (p_path == ignored_path) {
+			const uint32_t index = ignored_loads.postincrement();
+			if (index == 0) {
+				// The plain load, which only makes the next load of the path an unregistered one.
+				entered.increment();
+				first_gate.wait();
+			} else {
+				if (index == 1) {
+					ignored_thread_index = WorkerThreadPool::get_singleton()->get_thread_index();
+					entered.increment();
+				}
+				ignored_gate.wait();
+				ResourceLoader::load(other_path);
+			}
+		} else {
+			other_thread_index = WorkerThreadPool::get_singleton()->get_thread_index();
+			entered.increment();
+			other_gate.wait();
+			ResourceLoader::load_threaded_get(ignored_path);
+		}
+		return memnew(Resource);
+	}
+	virtual void get_recognized_extensions(List<String> *p_extensions) const override {
+		p_extensions->push_back("ignored_cycle_test");
+	}
+	virtual bool handles_type(const String &p_type) const override {
+		return p_type == "Resource";
+	}
+	virtual String get_resource_type(const String &p_path) const override {
+		return p_path.has_extension("ignored_cycle_test") ? "Resource" : "";
+	}
+};
+
+TEST_CASE("[Resource] Threaded loads in a cycle that goes through a load that ignores the cache") {
+	if (WorkerThreadPool::get_singleton()->get_thread_count() < 2) {
+		return;
+	}
+	bool finished = true;
+	bool right_order_seen = false;
+	// The thread that waits for the ignoring load has to break the cycle even if its index is not the
+	// lowest. Which threads run the loads is up to the pool, so try until that order comes up.
+	for (int i = 0; i < 20 && finished && !right_order_seen; i++) {
+		Ref<IgnoredCycleTestLoader> loader = memnew(IgnoredCycleTestLoader);
+		ResourceLoader::add_resource_format_loader(loader);
+		loader->ignored_path = vformat("res://ignored_%d.ignored_cycle_test", i);
+		loader->other_path = vformat("res://other_%d.ignored_cycle_test", i);
+
+		OutsideThreadLoadTestData first;
+		first.path = loader->ignored_path;
+		Thread first_thread;
+		first_thread.start(&outside_thread_test_load, &first);
+		while (loader->entered.get() < 1) {
+			OS::get_singleton()->delay_usec(1000);
+		}
+		CHECK(ResourceLoader::load_threaded_request(loader->ignored_path, "", false, ResourceFormatLoader::CACHE_MODE_IGNORE) == OK);
+		while (loader->entered.get() < 2) {
+			OS::get_singleton()->delay_usec(1000);
+		}
+		CHECK(ResourceLoader::load_threaded_request(loader->other_path) == OK);
+		while (loader->entered.get() < 3) {
+			OS::get_singleton()->delay_usec(1000);
+		}
+		right_order_seen = loader->ignored_thread_index < loader->other_thread_index;
+
+		// The ignoring load starts to wait for the other one, which then closes the cycle.
+		loader->ignored_gate.post(100);
+		OS::get_singleton()->delay_usec(50000);
+		loader->other_gate.post(100);
+
+		finished = false;
+		const uint64_t end = OS::get_singleton()->get_ticks_msec() + 10000;
+		while (!finished && OS::get_singleton()->get_ticks_msec() < end) {
+			finished = ResourceLoader::load_threaded_get_status(loader->other_path) == ResourceLoader::THREAD_LOAD_LOADED;
+			OS::get_singleton()->delay_usec(1000);
+		}
+		// Nothing can end the loads if they stand still, so the test can only give up then.
+		REQUIRE_MESSAGE(finished, "The loads should finish.");
+		CHECK(ResourceLoader::load_threaded_get(loader->other_path).is_valid());
+
+		loader->first_gate.post();
+		first_thread.wait_to_finish();
+		OS::get_singleton()->delay_usec(50000);
+		ResourceLoader::remove_resource_format_loader(loader);
+	}
+	CHECK_MESSAGE(right_order_seen, "The load that ignores the cache should have run on the thread with the lower index once.");
+}
+
 TEST_CASE("[Resource] Breaking circular references on save") {
 	Ref<Resource> resource_a = memnew(Resource);
 	resource_a->set_name("A");
