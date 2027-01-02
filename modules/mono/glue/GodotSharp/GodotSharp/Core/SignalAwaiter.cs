@@ -17,7 +17,9 @@ namespace Godot
             IntPtr targetPtr = GodotObject.GetPtr(target);
             using godot_string_name signalSrc = NativeFuncs.godotsharp_string_name_new_copy(
                 (godot_string_name)(signal?.NativeValue ?? default));
-            var awaiterGcHandle = CustomGCHandle.AllocStrong(this);
+            // The continuation belongs to the code that awaits, which is normally the class of the target.
+            // Filed under that type, the awaiter is released when the assembly of that class is unloaded.
+            var awaiterGcHandle = CustomGCHandle.AllocStrong(this, target?.GetType() ?? typeof(SignalAwaiter));
             NativeFuncs.godotsharp_internal_signal_awaiter_connect(sourcePtr, in signalSrc,
                 targetPtr, GCHandle.ToIntPtr(awaiterGcHandle));
             GC.KeepAlive(source);

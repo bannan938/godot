@@ -87,8 +87,16 @@ public static class CustomGCHandle
             {
                 var alc = AssemblyLoadContext.GetLoadContext(target.GetType().Assembly);
 
-                if (alc != null && _strongReferencesByAlc.TryGetValue(alc, out var strongReferences))
-                    _ = strongReferences.TryRemove(handle, out _);
+                if (alc == null || !_strongReferencesByAlc.TryGetValue(alc, out var strongReferences) ||
+                    !strongReferences.TryRemove(handle, out _))
+                {
+                    // The handle may have been filed under another type than that of its target.
+                    foreach (var otherReferences in _strongReferencesByAlc)
+                    {
+                        if (otherReferences.Value.TryRemove(handle, out _))
+                            break;
+                    }
+                }
             }
         }
 
