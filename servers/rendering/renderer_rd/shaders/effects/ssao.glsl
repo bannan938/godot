@@ -312,6 +312,14 @@ void generate_SSAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 		edgesLRTB = calculate_edges(pix_z, pix_left_z, pix_right_z, pix_top_z, pix_bottom_z);
 	}
 
+	// Skip the taps beyond the fade-out distance, where the result is multiplied by zero. The adaptive base pass outputs an importance instead, which is not faded.
+	if (!p_adaptive_base && pix_center_pos.z * params.fade_out_mul + params.fade_out_add <= 0.0) {
+		r_shadow_term = 1.0;
+		r_edges = edgesLRTB;
+		r_weight = 1.0;
+		return;
+	}
+
 	// adds a more high definition sharp effect, which gets blurred out (reuses left/right/top/bottom samples that we used for edge detection)
 	if (!p_adaptive_base && (p_quality_level >= SSAO_DETAIL_AO_ENABLE_AT_QUALITY_PRESET)) {
 		// disable in case of quality level 4 (reference)
