@@ -65,13 +65,23 @@ void initialize_mono_module(ModuleInitializationLevel p_level) {
 }
 
 void uninitialize_mono_module(ModuleInitializationLevel p_level) {
+	if (p_level == MODULE_INITIALIZATION_LEVEL_CORE) {
+		// The language is only freed here, as late as possible. A thread of the user that still creates
+		// or frees objects while the engine shuts down must find the language and its script bindings.
+		if (script_language_cs) {
+			memdelete(script_language_cs);
+			script_language_cs = nullptr;
+		}
+		return;
+	}
+
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
 
 	ScriptServer::unregister_language(script_language_cs);
 
-	memdelete(script_language_cs);
+	script_language_cs->finish();
 
 	if constexpr (GD_IS_CLASS_ENABLED(CSharpScript)) {
 		ResourceLoader::remove_resource_format_loader(resource_loader_cs);
