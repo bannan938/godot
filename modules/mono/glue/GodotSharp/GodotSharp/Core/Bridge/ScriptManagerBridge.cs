@@ -26,18 +26,27 @@ namespace Godot.Bridge
         {
             if (_alcData.TryRemove(alc, out var typesInAlc))
             {
-                foreach (var type in typesInAlc.Keys)
+                // Other threads may look up or add scripts at the same time.
+                _scriptTypeBiMap.ReadWriteLock.EnterWriteLock();
+                try
                 {
-                    if (_scriptTypeBiMap.RemoveByScriptType(type, out IntPtr scriptPtr) &&
-                        (!_pathTypeBiMap.TryGetScriptPath(type, out string? scriptPath) ||
-                         scriptPath.StartsWith("csharp://", StringComparison.Ordinal)))
+                    foreach (var type in typesInAlc.Keys)
                     {
-                        // For scripts without a path, we need to keep the class qualified name for reloading
-                        _scriptDataForReload.TryAdd(scriptPtr,
-                            (type.Assembly.GetName().Name, type.FullName ?? type.ToString()));
-                    }
+                        if (_scriptTypeBiMap.RemoveByScriptType(type, out IntPtr scriptPtr) &&
+                            (!_pathTypeBiMap.TryGetScriptPath(type, out string? scriptPath) ||
+                             scriptPath.StartsWith("csharp://", StringComparison.Ordinal)))
+                        {
+                            // For scripts without a path, we need to keep the class qualified name for reloading
+                            _scriptDataForReload.TryAdd(scriptPtr,
+                                (type.Assembly.GetName().Name, type.FullName ?? type.ToString()));
+                        }
 
-                    _pathTypeBiMap.RemoveByScriptType(type);
+                        _pathTypeBiMap.RemoveByScriptType(type);
+                    }
+                }
+                finally
+                {
+                    _scriptTypeBiMap.ReadWriteLock.ExitWriteLock();
                 }
             }
         }

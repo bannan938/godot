@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -17,7 +18,9 @@ public static partial class ScriptManagerBridge
     private class ScriptTypeBiMap
     {
         public readonly ReaderWriterLockSlim ReadWriteLock = new(LockRecursionPolicy.SupportsRecursion);
-        private System.Collections.Generic.Dictionary<IntPtr, Type> _scriptTypeMap = new();
+        // Read without the lock by calls from the engine, while another thread may add a script.
+        // Writes are still made under the write lock, to keep both maps in step.
+        private ConcurrentDictionary<IntPtr, Type> _scriptTypeMap = new();
         private System.Collections.Generic.Dictionary<Type, IntPtr> _typeScriptMap = new();
 
         public void Add(IntPtr scriptPtr, Type scriptType)
@@ -26,7 +29,8 @@ public static partial class ScriptManagerBridge
 
             Debug.Assert(!scriptType.IsGenericTypeDefinition, $"A generic type definition must never be added to the script type map. Type: {scriptType}.");
 
-            _scriptTypeMap.Add(scriptPtr, scriptType);
+            if (!_scriptTypeMap.TryAdd(scriptPtr, scriptType))
+                throw new ArgumentException("The script is already in the script type map.", nameof(scriptPtr));
             _typeScriptMap.Add(scriptType, scriptPtr);
 
             if (AlcReloadCfg.IsAlcReloadingEnabled)
@@ -37,14 +41,14 @@ public static partial class ScriptManagerBridge
 
         public void Remove(IntPtr scriptPtr)
         {
-            if (_scriptTypeMap.Remove(scriptPtr, out Type? scriptType))
+            if (_scriptTypeMap.TryRemove(scriptPtr, out Type? scriptType))
                 _ = _typeScriptMap.Remove(scriptType);
         }
 
         public bool RemoveByScriptType(Type scriptType, out IntPtr scriptPtr)
         {
             if (_typeScriptMap.Remove(scriptType, out scriptPtr))
-                return _scriptTypeMap.Remove(scriptPtr);
+                return _scriptTypeMap.TryRemove(scriptPtr, out _);
             return false;
         }
 
