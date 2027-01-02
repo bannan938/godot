@@ -146,29 +146,32 @@ void CSharpLanguage::finalize() {
 		GDMonoCache::managed_callbacks.DisposablesTracker_OnGodotShuttingDown();
 	}
 
-	finalizing = true;
+	{
+		// Other threads may still create, use and free objects with a binding, so the bindings
+		// are only changed under the mutexes that the instance binding callbacks take.
+		MutexLock bind_lock(language_bind_mutex);
 
-	// Make sure all script binding gchandles are released before finalizing GDMono.
-	for (KeyValue<Object *, CSharpScriptBinding> &E : script_bindings) {
-		CSharpScriptBinding &script_binding = E.value;
+		finalizing = true;
 
-		if (!script_binding.gchandle.is_released()) {
-			script_binding.gchandle.release();
-			script_binding.inited = false;
+		// Make sure all script binding gchandles are released before finalizing GDMono.
+		for (KeyValue<Object *, CSharpScriptBinding> &E : script_bindings) {
+			CSharpScriptBinding &script_binding = E.value;
+
+			MutexLock release_lock(script_gchandle_release_mutex);
+
+			if (!script_binding.gchandle.is_released()) {
+				script_binding.gchandle.release();
+				script_binding.inited = false;
+			}
+
+			// The owner is not accessed here, as another thread may have freed it already.
+			// It keeps its instance binding, and the callbacks do nothing from now on.
 		}
-
-		// Make sure we clear all the instance binding callbacks so they don't get called
-		// after finalizing the C# language.
-		script_binding.owner->free_instance_binding(this);
 	}
 
-	if (gdmono) {
-		memdelete(gdmono);
-		gdmono = nullptr;
-	}
-
-	// Clear here, after finalizing all domains to make sure there is nothing else referencing the elements.
-	script_bindings.clear();
+	// GDMono and the script bindings are not freed here, but with the language itself.
+	// Objects that outlive the C# language still point to their script binding, and a thread
+	// of the user may still release a handle while the engine shuts down.
 
 #ifdef DEBUG_ENABLED
 	for (const KeyValue<ObjectID, int> &E : unsafe_object_references) {
@@ -185,8 +188,11 @@ void CSharpLanguage::finalize() {
 
 	memdelete(managed_callable_middleman);
 
-	finalizing = false;
-	finalized = true;
+	{
+		MutexLock bind_lock(language_bind_mutex);
+		finalizing = false;
+		finalized = true;
+	}
 }
 
 Vector<String> CSharpLanguage::get_reserved_words() const {
@@ -1166,6 +1172,12 @@ CSharpLanguage::CSharpLanguage() {
 
 CSharpLanguage::~CSharpLanguage() {
 	finalize();
+
+	if (gdmono) {
+		memdelete(gdmono);
+		gdmono = nullptr;
+	}
+
 	singleton = nullptr;
 }
 
@@ -1238,19 +1250,18 @@ void CSharpLanguage::_instance_binding_free_callback(void *, void *, void *p_bin
 	CSharpLanguage *csharp_lang = CSharpLanguage::get_singleton();
 
 	if (GDMono::get_singleton() == nullptr) {
-#ifdef DEBUG_ENABLED
-		CRASH_COND(csharp_lang && !csharp_lang->script_bindings.is_empty());
-#endif // DEBUG_ENABLED
-	   // Mono runtime finalized, all the gchandle bindings were already released
+		// Mono runtime finalized, all the gchandle bindings were already released
 		return;
-	}
-
-	if (csharp_lang->finalizing) {
-		return; // inside CSharpLanguage::finish(), all the gchandle bindings are released there
 	}
 
 	{
 		MutexLock lock(csharp_lang->language_bind_mutex);
+
+		if (csharp_lang->finalizing || csharp_lang->finalized) {
+			// CSharpLanguage::finalize() releases all the gchandle bindings, and the script bindings
+			// are kept until the language is destroyed.
+			return;
+		}
 
 		RBMap<Object *, CSharpScriptBinding>::Element *data = (RBMap<Object *, CSharpScriptBinding>::Element *)p_binding;
 
@@ -1271,10 +1282,10 @@ void CSharpLanguage::_instance_binding_free_callback(void *, void *, void *p_bin
 }
 
 GDExtensionBool CSharpLanguage::_instance_binding_reference_callback(void *p_token, void *p_binding, GDExtensionBool p_reference) {
-	// Instance bindings callbacks can only be called if the C# language is available.
-	// Failing this assert usually means that we didn't clear the instance binding in some Object
-	// and the C# language has already been finalized.
-	DEV_ASSERT(CSharpLanguage::get_singleton() != nullptr);
+	if (unlikely(CSharpLanguage::get_singleton() == nullptr)) {
+		// The object outlived the C# language, and its script binding was freed with the language.
+		return true;
+	}
 
 	CRASH_COND(!p_binding);
 
