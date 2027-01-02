@@ -115,7 +115,6 @@ private:
 		uint32_t index = 0;
 		Thread thread;
 		bool signaled : 1;
-		bool yield_is_over : 1;
 		bool pre_exited_languages : 1;
 		bool exited_languages : 1;
 		bool has_pump_task : 1; // Threads can only have one pump task.
@@ -126,7 +125,6 @@ private:
 
 		ThreadData() :
 				signaled(false),
-				yield_is_over(false),
 				pre_exited_languages(false),
 				exited_languages(false),
 				has_pump_task(false) {}

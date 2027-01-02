@@ -301,4 +301,59 @@ TEST_CASE("[WorkerThreadPool] Run a yielding daemon as the only hope for other t
 	CHECK_MESSAGE(all_needed_yield, "All legit tasks should have needed the daemon yielding to run.");
 }
 
+struct NestedYieldTestData {
+	WorkerThreadPool *pool = nullptr;
+	SafeFlag started[2];
+};
+
+static void static_nested_yield_first(void *p_userdata) {
+	NestedYieldTestData *data = static_cast<NestedYieldTestData *>(p_userdata);
+	data->started[0].set();
+	data->pool->yield();
+}
+
+static void static_nested_yield_second(void *p_userdata) {
+	NestedYieldTestData *data = static_cast<NestedYieldTestData *>(p_userdata);
+	data->started[1].set();
+	data->pool->yield();
+}
+
+TEST_CASE("[WorkerThreadPool] Yield in a task that runs on top of a yielding task") {
+	// A pool of its own with one thread, so that the second task can only run on top of the first one.
+	WorkerThreadPool *pool = memnew(WorkerThreadPool(false));
+	pool->init(1, 0.3);
+
+	NestedYieldTestData data;
+	data.pool = pool;
+	WorkerThreadPool::TaskID first = pool->add_native_task(static_nested_yield_first, &data, true);
+	while (!data.started[0].is_set()) {
+		OS::get_singleton()->delay_usec(100);
+	}
+	WorkerThreadPool::TaskID second = pool->add_native_task(static_nested_yield_second, &data, true);
+	while (!data.started[1].is_set()) {
+		OS::get_singleton()->delay_usec(100);
+	}
+
+	// The second task must not use up the notification for the first one.
+	pool->notify_yield_over(first);
+	OS::get_singleton()->delay_usec(100000);
+	CHECK_MESSAGE(!pool->is_task_completed(second), "The second task should keep yielding until it is notified itself.");
+	pool->notify_yield_over(second);
+
+	uint64_t start = OS::get_singleton()->get_ticks_msec();
+	while (!pool->is_task_completed(first) && OS::get_singleton()->get_ticks_msec() - start < 10000) {
+		OS::get_singleton()->delay_usec(1000);
+	}
+	bool completed = pool->is_task_completed(first);
+	CHECK_MESSAGE(completed, "Both tasks should end once each of them was notified.");
+	if (!completed) {
+		// Lets the first task end, so that the pool can be freed.
+		pool->notify_yield_over(first);
+	}
+	pool->wait_for_task_completion(second);
+	pool->wait_for_task_completion(first);
+
+	memdelete(pool);
+}
+
 } // namespace TestWorkerThreadPool
