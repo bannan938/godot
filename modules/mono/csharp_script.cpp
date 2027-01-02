@@ -1118,6 +1118,15 @@ void CSharpLanguage::release_binding_gchandle_thread_safe(GCHandleIntPtr p_gchan
 	}
 }
 
+GCHandleIntPtr CSharpLanguage::get_binding_gchandle_thread_safe(const CSharpScriptBinding &p_script_binding) {
+	// While `_instance_binding_reference_callback()` swaps the handle on another thread, the binding has none for a moment.
+	MutexLock lock(get_singleton()->script_gchandle_release_mutex);
+	if (!p_script_binding.inited || p_script_binding.gchandle.is_released()) {
+		return { nullptr };
+	}
+	return p_script_binding.gchandle.get_intptr();
+}
+
 void CSharpLanguage::reset_binding_thread_safe(CSharpScriptBinding &r_script_binding) {
 	// Another thread may be in `_instance_binding_reference_callback()`, which reads both fields under this mutex.
 	MutexLock lock(get_singleton()->script_gchandle_release_mutex);
