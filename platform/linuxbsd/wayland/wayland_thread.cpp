@@ -1061,7 +1061,7 @@ void WaylandThread::_wl_registry_on_global_remove(void *data, struct wl_registry
 			}
 
 			if (ss->wp_primary_selection_offer) {
-				memfree(wp_primary_selection_offer_get_offer_state(ss->wp_primary_selection_offer));
+				memdelete(wp_primary_selection_offer_get_offer_state(ss->wp_primary_selection_offer));
 				zwp_primary_selection_offer_v1_destroy(ss->wp_primary_selection_offer);
 				ss->wp_primary_selection_offer = nullptr;
 			}
@@ -3153,7 +3153,7 @@ void WaylandThread::_wp_pointer_gesture_pinch_on_end(void *data, struct zwp_poin
 	ss->active_gesture = Gesture::NONE;
 }
 
-// NOTE: Don't forget to `memfree` the offer's state.
+// NOTE: Don't forget to `memdelete` the offer's state.
 void WaylandThread::_wp_primary_selection_device_on_data_offer(void *data, struct zwp_primary_selection_device_v1 *wp_primary_selection_device_v1, struct zwp_primary_selection_offer_v1 *offer) {
 	wl_proxy_tag_godot((struct wl_proxy *)offer);
 	zwp_primary_selection_offer_v1_add_listener(offer, &wp_primary_selection_offer_listener, memnew(OfferState));
@@ -3164,7 +3164,7 @@ void WaylandThread::_wp_primary_selection_device_on_selection(void *data, struct
 	ERR_FAIL_NULL(ss);
 
 	if (ss->wp_primary_selection_offer) {
-		memfree(wp_primary_selection_offer_get_offer_state(ss->wp_primary_selection_offer));
+		memdelete(wp_primary_selection_offer_get_offer_state(ss->wp_primary_selection_offer));
 		zwp_primary_selection_offer_v1_destroy(ss->wp_primary_selection_offer);
 	}
 
