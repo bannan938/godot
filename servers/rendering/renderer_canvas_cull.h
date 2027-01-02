@@ -217,6 +217,9 @@ private:
 
 	RendererCanvasRender::Item **z_list;
 	RendererCanvasRender::Item **z_last_list;
+	// The range of the lists that has items. Everything outside of it is null.
+	int z_first_used = z_range;
+	int z_last_used = -1;
 
 	Transform2D _current_camera_transform;
 
