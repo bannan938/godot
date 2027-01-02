@@ -4872,6 +4872,7 @@
 		<signal name="frame_post_draw">
 			<description>
 				Emitted at the end of the frame, after the RenderingServer has finished updating all the Viewports.
+				[b]Note:[/b] When rendering runs on a separate thread, this is emitted when the frame has been sent to that thread. Calls to the RenderingServer made after that run once all the Viewports have been updated.
 			</description>
 		</signal>
 		<signal name="frame_pre_draw">
