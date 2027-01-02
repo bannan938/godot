@@ -174,6 +174,7 @@ private:
 
 	static void _thread_function(void *p_user);
 
+	void _process_group_task(Task *p_task);
 	void _process_task(Task *p_task);
 
 	void _post_tasks(Task **p_tasks, uint32_t p_count, bool p_high_priority, MutexLock<BinaryMutex> &p_lock, bool p_pump_task);
@@ -264,6 +265,9 @@ public:
 	uint32_t get_group_processed_element_count(GroupID p_group) const;
 	bool is_group_task_completed(GroupID p_group) const;
 	void wait_for_group_task_completion(GroupID p_group);
+	// Processes elements of a native group on the calling thread, until all of them are at least started.
+	// For a thread that holds a lock while it waits for the group, as all pool threads may be waiting for that lock.
+	void help_with_group_task(GroupID p_group);
 
 	_FORCE_INLINE_ int get_thread_count() const {
 #ifdef THREADS_ENABLED
