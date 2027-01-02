@@ -224,6 +224,7 @@ void ResourceFormatLoader::_bind_methods() {
 // This should be robust enough to be called redundantly without issues.
 void ResourceLoader::LoadToken::clear() {
 	WorkerThreadPool::TaskID task_to_await = 0;
+	WorkerThreadPool::TaskID task_to_release = 0;
 
 	{
 		MutexLock thread_load_lock(thread_load_mutex);
@@ -231,25 +232,32 @@ void ResourceLoader::LoadToken::clear() {
 		DEV_ASSERT(user_rc == 0 && user_path.is_empty());
 
 		if (!local_path.is_empty()) {
+			DEV_ASSERT(task_if_unregistered || thread_load_tasks.has(local_path));
+			ThreadLoadTask &load_task = task_if_unregistered ? *task_if_unregistered : thread_load_tasks[local_path];
+			if (load_task.task_id && !load_task.task_borrowed) {
+				if (load_task.awaited) {
+					// The load was run by the thread that waited for it, so nobody waited for the task itself.
+					task_to_release = load_task.task_id;
+				} else {
+					task_to_await = load_task.task_id;
+				}
+			}
 			if (task_if_unregistered) {
 				memdelete(task_if_unregistered);
 				task_if_unregistered = nullptr;
 			} else {
-				DEV_ASSERT(thread_load_tasks.has(local_path));
-				ThreadLoadTask &load_task = thread_load_tasks[local_path];
-				if (load_task.task_id && !load_task.awaited && !load_task.task_borrowed) {
-					task_to_await = load_task.task_id;
-				}
 				// Removing a task which is still in progress would be catastrophic.
 				// Tokens must be alive until the task thread function is done.
 				DEV_ASSERT(load_task.status == THREAD_LOAD_FAILED || load_task.status == THREAD_LOAD_LOADED);
 				thread_load_tasks.erase(local_path);
 			}
 			local_path.clear(); // Mark as already cleared.
-			if (task_to_await) {
+			if (task_to_await || task_to_release) {
 				for (KeyValue<String, ResourceLoader::ThreadLoadTask> &E : thread_load_tasks) {
-					if (E.value.task_id == task_to_await) {
+					// A load that only borrowed the task never waits for it or releases it.
+					if (!E.value.task_borrowed && (E.value.task_id == task_to_await || E.value.task_id == task_to_release)) {
 						task_to_await = 0;
+						task_to_release = 0;
 						break; // Same task is reused by nested loads, do not wait for completion here.
 					}
 				}
@@ -261,9 +269,20 @@ void ResourceLoader::LoadToken::clear() {
 	if (task_to_await) {
 		int load_nesting_backup = load_nesting;
 		load_nesting = 0;
-		WorkerThreadPool::get_singleton()->wait_for_task_completion(task_to_await);
+		Error err = WorkerThreadPool::get_singleton()->wait_for_task_completion(task_to_await);
 		DEV_ASSERT(load_nesting == 0);
 		load_nesting = load_nesting_backup;
+		if (err == ERR_BUSY) {
+			// The pool does not let this thread wait for the task, which happens when the token
+			// is cleared from within the task itself.
+			task_to_release = task_to_await;
+		}
+	}
+
+	// The token was the owner of the task, and nobody will wait for it from now on.
+	// Releasing it lets the pool free the task once it completes.
+	if (task_to_release) {
+		WorkerThreadPool::get_singleton()->release_task(task_to_release);
 	}
 }
 
@@ -894,7 +913,10 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 				load_task_ptr->task_id = tid;
 				// A load can be run by the thread that collects it, so the current task may be one of the user
 				// or the task of another load. Only a task that the loader created for a load is its own.
-				if (!curr_load_task || curr_load_task->task_id != tid || curr_load_task->task_borrowed) {
+				// The task of an unregistered load is not found when looking for other loads with the same task,
+				// so its nested loads must leave the task to it.
+				bool parent_unregistered = curr_load_task && curr_load_task->load_token && curr_load_task->load_token->task_if_unregistered == curr_load_task;
+				if (!curr_load_task || curr_load_task->task_id != tid || curr_load_task->task_borrowed || parent_unregistered) {
 					load_task_ptr->task_borrowed = true;
 					for (const KeyValue<String, ThreadLoadTask> &E : thread_load_tasks) {
 						if (E.value.task_id == tid && !E.value.task_borrowed) {

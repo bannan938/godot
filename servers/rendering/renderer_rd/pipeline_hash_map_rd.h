@@ -59,7 +59,9 @@ private:
 
 	bool _add_new_pipelines_to_map() {
 		thread_local Vector<uint32_t> hashes_added;
+		thread_local LocalVector<WorkerThreadPool::TaskID> tasks_to_release;
 		hashes_added.clear();
+		tasks_to_release.clear();
 
 		{
 			MutexLock lock(compiled_queue_mutex);
@@ -76,9 +78,15 @@ private:
 			for (uint32_t hash : hashes_added) {
 				HashMap<uint32_t, WorkerThreadPool::TaskID>::Iterator task_it = compilation_tasks.find(hash);
 				if (task_it != compilation_tasks.end()) {
+					tasks_to_release.push_back(task_it->value);
 					compilation_tasks.remove(task_it);
 				}
 			}
+		}
+
+		// Nobody will wait for these tasks any more, so the pool can free them.
+		for (WorkerThreadPool::TaskID task_id : tasks_to_release) {
+			WorkerThreadPool::get_singleton()->release_task(task_id);
 		}
 
 		return !hashes_added.is_empty();
@@ -92,6 +100,8 @@ private:
 			for (KeyValue<uint32_t, WorkerThreadPool::TaskID> key_value : compilation_tasks) {
 				tasks_to_wait.push_back(key_value.value);
 			}
+			// Waiting for a task frees it, so its ID must not be used afterwards.
+			compilation_tasks.clear();
 		}
 
 		for (WorkerThreadPool::TaskID task_id : tasks_to_wait) {

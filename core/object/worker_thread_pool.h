@@ -82,6 +82,7 @@ private:
 		bool completed : 1;
 		bool pending_notify_yield_over : 1;
 		bool is_pump_task : 1;
+		bool released : 1; // Nobody will wait for it, so it is freed as soon as it completes.
 		Group *group = nullptr;
 		SelfList<Task> task_elem;
 		uint32_t waiting_pool = 0;
@@ -95,6 +96,7 @@ private:
 				completed(false),
 				pending_notify_yield_over(false),
 				is_pump_task(false),
+				released(false),
 				task_elem(this) {}
 	};
 
@@ -247,6 +249,9 @@ public:
 
 	bool is_task_completed(TaskID p_task_id) const;
 	Error wait_for_task_completion(TaskID p_task_id);
+	// For the owner of a task that will not wait for it: the task is freed when it completes.
+	// The task ID must not be used after this call.
+	void release_task(TaskID p_task_id);
 
 	void yield();
 	void notify_yield_over(TaskID p_task_id);
