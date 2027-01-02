@@ -38,6 +38,7 @@
 #include "editor/editor_node.h"
 #include "scene/3d/label_3d.h"
 #include "scene/3d/sprite_3d.h"
+#include "scene/3d/trail_3d.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/rendering_shader_container.h"
@@ -302,7 +303,7 @@ Node *ShaderBakerExportPlugin::_customize_scene(Node *p_root, const String &p_pa
 	LocalVector<Node *> nodes_to_visit;
 	nodes_to_visit.push_back(p_root);
 	while (!nodes_to_visit.is_empty()) {
-		// Visit all nodes recursively in the scene to find the Label3Ds and Sprite3Ds.
+		// Visit all nodes recursively in the scene to find the Label3Ds, Sprite3Ds and Trail3Ds.
 		Node *node = nodes_to_visit[nodes_to_visit.size() - 1];
 		nodes_to_visit.remove_at(nodes_to_visit.size() - 1);
 
@@ -356,6 +357,15 @@ Node *ShaderBakerExportPlugin::_customize_scene(Node *p_root, const String &p_pa
 				// Generate variants with and without MSDF support since we don't have access to the font here.
 				Ref<Material> label_3d_material = StandardMaterial3D::get_material_for_2d(bool(properties["shaded"]), mat_transparency, bool(properties["double_sided"]), billboard_mode == StandardMaterial3D::BILLBOARD_ENABLED, billboard_mode == StandardMaterial3D::BILLBOARD_FIXED_Y, true, bool(properties["no_depth_test"]), bool(properties["fixed_size"]), BaseMaterial3D::TextureFilter(int(properties["texture_filter"])), BaseMaterial3D::AlphaAntiAliasing(int(properties["alpha_antialiasing_mode"])));
 				_customize_resource(label_3d_material, String());
+			}
+		}
+
+		if (Object::cast_to<Trail3D>(node) != nullptr) {
+			// Include all the default materials, as the mode and the alignment of a trail can change at runtime.
+			// A custom material is a resource of the scene and is included like any other material.
+			for (Trail3D::MaterialMode material_mode : { Trail3D::MATERIAL_MODE_MIX, Trail3D::MATERIAL_MODE_ADD }) {
+				_customize_resource(Trail3D::get_default_material(material_mode, Trail3D::MESH_ALIGNMENT_BILLBOARD), String());
+				_customize_resource(Trail3D::get_default_material(material_mode, Trail3D::MESH_ALIGNMENT_LOCAL), String());
 			}
 		}
 
