@@ -80,7 +80,12 @@ private:
 	PagedAllocator<CallbackArgs, true, 16> args_allocator;
 	LocalVector<PendingFree> pending_frees;
 
+	// Set once the version chosen by the library couldn't be created, but an older one could.
+	bool version_override = false;
+	uint64_t version_override_id = 0;
+
 	static void _callback(RDD *p_driver, RDD::CommandBufferID p_command_buffer, CallbackArgs *p_args);
+	bool _create_context_with_older_version(FSR4Context *p_context);
 	void _destroy_context(FSR4Context *p_context);
 
 public:
