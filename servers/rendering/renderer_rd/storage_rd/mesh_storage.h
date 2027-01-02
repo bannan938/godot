@@ -273,6 +273,7 @@ private:
 		uint32_t data_cache_dirty_region_count = 0;
 		bool *previous_data_cache_dirty_regions = nullptr;
 		uint32_t previous_data_cache_dirty_region_count = 0;
+		bool previous_data_cache_changed = false;
 
 		RID buffer; //storage buffer
 		RID uniform_set_3d;

@@ -1881,6 +1881,7 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 	multimesh->motion_vectors_previous_offset = 0;
 	multimesh->motion_vectors_last_change = -1;
 	multimesh->motion_vectors_enabled = false;
+	multimesh->previous_data_cache_changed = false;
 
 	if (multimesh->instances) {
 		uint32_t buffer_size = multimesh->instances * multimesh->stride_cache * sizeof(float);
@@ -2177,6 +2178,16 @@ void MeshStorage::_multimesh_create_indirect_command_buffer(MultiMesh *multimesh
 	multimesh->command_buffer = new_buffer;
 }
 
+static bool _multimesh_basis_is_zero(const float *p_transform_3d) {
+	// Every fourth value is a part of the origin.
+	for (int i = 0; i < 12; i++) {
+		if ((i & 3) != 3 && p_transform_3d[i] != 0.0f) {
+			return false;
+		}
+	}
+	return true;
+}
+
 void MeshStorage::_multimesh_instance_set_transform(RID p_multimesh, int p_index, const Transform3D &p_transform) {
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL(multimesh);
@@ -2209,6 +2220,16 @@ void MeshStorage::_multimesh_instance_set_transform(RID p_multimesh, int p_index
 		dataptr[9] = p_transform.basis.rows[2][1];
 		dataptr[10] = p_transform.basis.rows[2][2];
 		dataptr[11] = p_transform.origin.z;
+
+		if (multimesh->motion_vectors_enabled && multimesh->motion_vectors_previous_offset != multimesh->motion_vectors_current_offset) {
+			float *prev_dataptr = w + (multimesh->motion_vectors_previous_offset + p_index) * multimesh->stride_cache;
+			if (_multimesh_basis_is_zero(prev_dataptr) && !_multimesh_basis_is_zero(dataptr)) {
+				// The instance was never set, or it was collapsed to a point, so nothing of it was drawn in the frame before.
+				// Use the new transform as the previous one too, so that it gets no motion vectors from there.
+				memcpy(prev_dataptr, dataptr, 12 * sizeof(float));
+				multimesh->previous_data_cache_changed = true;
+			}
+		}
 	}
 
 	_multimesh_mark_dirty(multimesh, p_index, true);
@@ -2602,6 +2623,21 @@ void MeshStorage::_update_dirty_multimeshes() {
 							RD::get_singleton()->buffer_update(multimesh->buffer, buffer_offset * sizeof(float) + offset, MIN(region_size, size - offset), &data[region_start_index]);
 						}
 					}
+				}
+
+				if (multimesh->previous_data_cache_changed) {
+					// Transforms were written to the previous half of the data as well. Only the regions changed in this frame can hold them.
+					uint32_t previous_buffer_offset = multimesh->motion_vectors_previous_offset * multimesh->stride_cache;
+					const float *previous_data = multimesh->data_cache.ptr() + previous_buffer_offset;
+					uint32_t size = multimesh->stride_cache * (uint32_t)multimesh->instances * (uint32_t)sizeof(float);
+					for (uint32_t i = 0; i < data_cache_dirty_region_count; i++) {
+						if (multimesh->data_cache_dirty_regions[i]) {
+							uint32_t offset = i * region_size;
+							uint32_t region_start_index = multimesh->stride_cache * MULTIMESH_DIRTY_REGION_SIZE * i;
+							RD::get_singleton()->buffer_update(multimesh->buffer, previous_buffer_offset * sizeof(float) + offset, MIN(region_size, size - offset), &previous_data[region_start_index]);
+						}
+					}
+					multimesh->previous_data_cache_changed = false;
 				}
 
 				memcpy(multimesh->previous_data_cache_dirty_regions, multimesh->data_cache_dirty_regions, data_cache_dirty_region_count * sizeof(bool));
