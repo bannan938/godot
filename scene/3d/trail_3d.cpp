@@ -62,9 +62,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-void Trail3D::init_shaders() {
-	billboard_additive_shader.instantiate();
-	billboard_additive_shader->set_code(R"(
+static const char *billboard_additive_shader_code = R"(
 shader_type spatial;
 render_mode blend_add, depth_draw_never, unshaded, cull_disabled;
 
@@ -89,9 +87,9 @@ void fragment() {
 	ALBEDO = COLOR.rgb;
 	ALPHA = COLOR.a;
 }
-)");
-	billboard_shader.instantiate();
-	billboard_shader->set_code(R"(
+)";
+
+static const char *billboard_shader_code = R"(
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, unshaded, cull_disabled;
 
@@ -116,9 +114,9 @@ void fragment() {
 	ALBEDO = COLOR.rgb;
 	ALPHA = COLOR.a;
 }
-)");
-	local_additive_shader.instantiate();
-	local_additive_shader->set_code(R"(
+)";
+
+static const char *local_additive_shader_code = R"(
 shader_type spatial;
 render_mode blend_add, depth_draw_never, unshaded, cull_disabled;
 
@@ -126,9 +124,9 @@ void fragment() {
 	ALBEDO = COLOR.rgb;
 	ALPHA = COLOR.a;
 }
-)");
-	local_shader.instantiate();
-	local_shader->set_code(R"(
+)";
+
+static const char *local_shader_code = R"(
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, unshaded, cull_disabled;
 
@@ -136,27 +134,36 @@ void fragment() {
 	ALBEDO = COLOR.rgb;
 	ALPHA = COLOR.a;
 }
-)");
+)";
 
-	billboard_additive_material.instantiate();
-	billboard_additive_material->set_shader(billboard_additive_shader);
-	billboard_material.instantiate();
-	billboard_material->set_shader(billboard_shader);
-	local_additive_material.instantiate();
-	local_additive_material->set_shader(local_additive_shader);
-	local_material.instantiate();
-	local_material->set_shader(local_shader);
+Ref<ShaderMaterial> Trail3D::get_default_material(MaterialMode p_material_mode, MeshAlignment p_alignment) {
+	ERR_FAIL_COND_V(p_material_mode != MATERIAL_MODE_MIX && p_material_mode != MATERIAL_MODE_ADD, Ref<ShaderMaterial>());
+
+	const bool additive = p_material_mode == MATERIAL_MODE_ADD;
+	const bool billboard = p_alignment == MESH_ALIGNMENT_BILLBOARD;
+
+	MutexLock shader_lock(shader_mutex);
+	Ref<ShaderMaterial> &default_material = default_materials[additive][billboard];
+	if (default_material.is_null()) {
+		Ref<Shader> shader;
+		shader.instantiate();
+		if (billboard) {
+			shader->set_code(additive ? billboard_additive_shader_code : billboard_shader_code);
+		} else {
+			shader->set_code(additive ? local_additive_shader_code : local_shader_code);
+		}
+		default_material.instantiate();
+		default_material->set_shader(shader);
+	}
+	return default_material;
 }
 
 void Trail3D::finish_shaders() {
-	billboard_additive_material.unref();
-	billboard_material.unref();
-	local_additive_material.unref();
-	local_material.unref();
-	billboard_shader.unref();
-	billboard_additive_shader.unref();
-	local_shader.unref();
-	local_additive_shader.unref();
+	for (int i = 0; i < 2; i++) {
+		for (int j = 0; j < 2; j++) {
+			default_materials[i][j].unref();
+		}
+	}
 }
 
 void Trail3D::_notification(int p_what) {
@@ -260,18 +267,8 @@ void Trail3D::set_material_mode(MaterialMode p_material_mode) {
 #ifdef TOOLS_ENABLED
 	// Auto-supply a shader so that it's easy to modify
 	if (material.is_null() && Engine::get_singleton()->is_editor_hint() && is_inside_tree()) {
-		if (material_mode == MATERIAL_MODE_ADD) {
-			if (alignment == MESH_ALIGNMENT_LOCAL) {
-				material = local_additive_material->duplicate_deep();
-			} else {
-				material = billboard_additive_material->duplicate_deep();
-			}
-		} else if (material_mode == MATERIAL_MODE_MIX) {
-			if (alignment == MESH_ALIGNMENT_LOCAL) {
-				material = local_material->duplicate_deep();
-			} else {
-				material = billboard_material->duplicate_deep();
-			}
+		if (material_mode == MATERIAL_MODE_ADD || material_mode == MATERIAL_MODE_MIX) {
+			material = get_default_material(material_mode, alignment)->duplicate_deep();
 		}
 	}
 #endif
@@ -924,20 +921,9 @@ void Trail3D::_ensure_material() {
 		return;
 	}
 	switch (material_mode) {
-		case MATERIAL_MODE_ADD: {
-			if (alignment == MESH_ALIGNMENT_BILLBOARD) {
-				_mesh->surface_set_material(0, billboard_additive_material);
-			} else {
-				_mesh->surface_set_material(0, local_additive_material);
-			}
-
-		} break;
+		case MATERIAL_MODE_ADD:
 		case MATERIAL_MODE_MIX: {
-			if (alignment == MESH_ALIGNMENT_BILLBOARD) {
-				_mesh->surface_set_material(0, billboard_material);
-			} else {
-				_mesh->surface_set_material(0, local_material);
-			}
+			_mesh->surface_set_material(0, get_default_material(material_mode, alignment));
 		} break;
 		case MATERIAL_MODE_CUSTOM: {
 			_mesh->surface_set_material(0, material);
