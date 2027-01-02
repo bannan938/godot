@@ -2778,7 +2778,11 @@ T Animation::_interpolate_makima_angle(const LocalVector<TKey<T>> &p_keys, const
 
 template <typename T>
 T Animation::_interpolate(const LocalVector<TKey<T>> &p_keys, double p_time, InterpolationType p_interp, bool p_loop_wrap, bool *p_ok, bool p_backward) const {
-	int len = _find(p_keys, length) + 1; // try to find last key (there may be more past the end)
+	int len = p_keys.size();
+	// Try to find the last key, as there may be more past the end. Usually there are none, which needs no search.
+	if (len < 2 || p_keys[len - 1].time > length || Math::is_equal_approx(length, p_keys[len - 2].time)) {
+		len = _find(p_keys, length) + 1;
+	}
 
 	if (len <= 0) {
 		// (-1 or -2 returned originally) (plus one above)
