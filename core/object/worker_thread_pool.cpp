@@ -212,6 +212,9 @@ void WorkerThreadPool::_thread_function(void *p_user) {
 				// Got a task to process! Remove it from the queue, then break into the task handling section.
 				task_to_process = thread_data->pool->task_queue.first()->self();
 				thread_data->pool->task_queue.remove(thread_data->pool->task_queue.first());
+				// The task becomes the current one in _process_task(). Until then, this thread would look idle
+				// and could be the one notified about another task, while a thread that is really idle sleeps on.
+				thread_data->signaled = true;
 				break;
 			}
 		}
