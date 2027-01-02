@@ -49,6 +49,10 @@
 #ifndef ANDROID_ENABLED
 #include "core/io/file_access.h"
 #endif
+#ifdef WINDOWS_ENABLED
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 #endif
 
 namespace GodotSharpDirs {
@@ -142,6 +146,62 @@ static void _remove_dir_recursive(const String &p_dir) {
 	ERR_FAIL_COND(da->erase_contents_recursive() != OK);
 	da->remove(p_dir);
 }
+
+#ifdef WINDOWS_ENABLED
+// `OS::is_process_running()` only knows the processes that this one started.
+static bool _is_process_gone(uint32_t p_pid) {
+	HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, p_pid);
+	if (process) {
+		CloseHandle(process);
+		return false;
+	}
+	return GetLastError() == ERROR_INVALID_PARAMETER;
+}
+
+// Removes what other instances left behind: `<p_data_dir>_<process ID>`, if they were stopped while extracting or could
+// not replace the data of a running instance, and `<p_data_dir>_<process ID>_old`, if they could not remove the old data.
+static void _remove_leftover_data_dirs(const String &p_data_dir) {
+	const String prefix = p_data_dir.get_file() + "_";
+	const int64_t own_pid = OS::get_singleton()->get_process_id();
+	const uint64_t now = OS::get_singleton()->get_unix_time();
+	const String cache_dir = p_data_dir.get_base_dir();
+
+	Ref<DirAccess> da = DirAccess::open(cache_dir);
+	if (da.is_null()) {
+		return;
+	}
+
+	LocalVector<String> leftover_dirs;
+	da->list_dir_begin();
+	for (String name = da->get_next(); !name.is_empty(); name = da->get_next()) {
+		const String leftover_dir = cache_dir.path_join(name);
+		if (!name.begins_with(prefix) || !da->current_is_dir() || da->is_link(leftover_dir)) {
+			continue;
+		}
+		const String pid_string = name.trim_prefix(prefix).trim_suffix("_old");
+		const int64_t pid = pid_string.length() <= 10 ? pid_string.to_int() : 0;
+		if (pid <= 0 || pid > UINT32_MAX || itos(pid) != pid_string || pid == own_pid || !_is_process_gone(pid)) {
+			continue;
+		}
+		// Leave recent ones for a later start. If the cache directory is shared between computers, the process may be
+		// running on another one. Removing files that were just written can also take several seconds.
+		const uint64_t modified_time = FileAccess::get_modified_time(leftover_dir);
+		if (modified_time == 0 || modified_time + 3600 > now) {
+			continue;
+		}
+		leftover_dirs.push_back(leftover_dir);
+	}
+	da->list_dir_end();
+
+	// Windows doesn't rename a directory that is in use. If removing it fails, the next start finds it by its new name.
+	const String renamed_dir = p_data_dir + "_" + itos(own_pid) + "_old";
+	for (const String &leftover_dir : leftover_dirs) {
+		if (!DirAccess::exists(renamed_dir) && da->rename(leftover_dir, renamed_dir) == OK) {
+			_remove_dir_recursive(renamed_dir);
+		}
+	}
+}
+#endif
 #endif
 #endif
 
@@ -201,7 +261,8 @@ private:
 #else
 		if (DirAccess::exists(packed_path)) {
 			// The dotnet publish data is packed in the pck/zip.
-			String data_dir_root = OS::get_singleton()->get_cache_path().path_join("data_" + appname_safe + "_" + platform + "_" + arch);
+			const String extracted_dir = OS::get_singleton()->get_cache_path().path_join("data_" + appname_safe + "_" + platform + "_" + arch);
+			String data_dir_root = extracted_dir;
 			bool has_data = false;
 			if (!has_data) {
 				// 1. Try to access the data directly.
@@ -221,7 +282,19 @@ private:
 				String own_dir = data_dir_root + "_" + itos(OS::get_singleton()->get_process_id());
 				Ref<DirAccess> da = DirAccess::create_for_path(packed_path);
 				ERR_FAIL_COND(da.is_null());
-				ERR_FAIL_COND(da->copy_dir(packed_path, own_dir) != OK);
+#ifdef WINDOWS_ENABLED
+				// Left behind by a process that had the same ID. Other platforms may have several processes with the same ID,
+				// if they run in containers.
+				if (DirAccess::exists(own_dir)) {
+					_remove_dir_recursive(own_dir);
+				}
+#endif
+				if (da->copy_dir(packed_path, own_dir) != OK) {
+					if (DirAccess::exists(own_dir)) {
+						_remove_dir_recursive(own_dir);
+					}
+					ERR_FAIL_MSG(vformat("Failed to extract the .NET data to \"%s\".", own_dir));
+				}
 
 				da = DirAccess::create_for_path(own_dir);
 				ERR_FAIL_COND(da.is_null());
@@ -239,6 +312,11 @@ private:
 					}
 				}
 			}
+#ifdef WINDOWS_ENABLED
+			if (data_dir_root.begins_with(extracted_dir)) {
+				_remove_leftover_data_dirs(extracted_dir);
+			}
+#endif
 			api_assemblies_dir = data_dir_root;
 		} else {
 			// The dotnet publish data is in a directory next to the executable.
