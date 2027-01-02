@@ -2442,10 +2442,14 @@ void RendererCanvasRenderRD::_record_item_commands(const Item *p_item, RenderTar
 
 				bool has_msdf = bool(rect->flags & CANVAS_RECT_MSDF);
 				TextureState tex_state(rect->texture, texture_filter, rect_repeat, has_msdf, use_linear_colors);
-				TextureInfo *tex_info = texture_info_map.getptr(tex_state);
-				if (!tex_info) {
-					tex_info = &texture_info_map.insert(tex_state, TextureInfo())->value;
-					_prepare_batch_texture_info(rect->texture, tex_state, tex_info);
+				// Most of the time, the texture is the same as for the previous command.
+				TextureInfo *tex_info = r_current_batch->tex_info;
+				if (!tex_info || tex_info->state != tex_state) {
+					tex_info = texture_info_map.getptr(tex_state);
+					if (!tex_info) {
+						tex_info = &texture_info_map.insert(tex_state, TextureInfo())->value;
+						_prepare_batch_texture_info(rect->texture, tex_state, tex_info);
+					}
 				}
 
 				if (has_msdf != r_current_batch->use_msdf || rect->px_range != r_current_batch->msdf_pix_range || rect->outline != r_current_batch->msdf_outline) {
@@ -2548,10 +2552,14 @@ void RendererCanvasRenderRD::_record_item_commands(const Item *p_item, RenderTar
 				}
 
 				TextureState tex_state(np->texture, texture_filter, texture_repeat, false, use_linear_colors);
-				TextureInfo *tex_info = texture_info_map.getptr(tex_state);
-				if (!tex_info) {
-					tex_info = &texture_info_map.insert(tex_state, TextureInfo())->value;
-					_prepare_batch_texture_info(np->texture, tex_state, tex_info);
+				// Most of the time, the texture is the same as for the previous command.
+				TextureInfo *tex_info = r_current_batch->tex_info;
+				if (!tex_info || tex_info->state != tex_state) {
+					tex_info = texture_info_map.getptr(tex_state);
+					if (!tex_info) {
+						tex_info = &texture_info_map.insert(tex_state, TextureInfo())->value;
+						_prepare_batch_texture_info(np->texture, tex_state, tex_info);
+					}
 				}
 
 				if (r_current_batch->tex_info != tex_info) {

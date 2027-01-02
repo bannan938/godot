@@ -523,7 +523,7 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		/// Push-constant payload for non-VAO draws.
 		InstanceData push_data = {};
 
-		TextureInfo *tex_info;
+		TextureInfo *tex_info = nullptr;
 
 		Color modulate = Color(1.0, 1.0, 1.0, 1.0);
 		float msdf_pix_range = 0.0;
