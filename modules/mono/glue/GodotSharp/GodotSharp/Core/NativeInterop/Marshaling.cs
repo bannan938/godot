@@ -286,11 +286,12 @@ namespace Godot.NativeInterop
         {
             if (p_managed_callable.Delegate != null)
             {
-                var gcHandle = CustomGCHandle.AllocStrong(p_managed_callable.Delegate);
-
+                // This throws for an object that was freed, so get it before the handle is allocated.
                 IntPtr objectPtr = p_managed_callable.Target != null ?
                     GodotObject.GetPtr(p_managed_callable.Target) :
                     IntPtr.Zero;
+
+                var gcHandle = CustomGCHandle.AllocStrong(p_managed_callable.Delegate);
 
                 unsafe
                 {
