@@ -506,6 +506,15 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				// This is not the most optimal thing to do, but it is safe. Either the
 				// dependency will complete soon, or will block soon when we can safely
 				// yield.
+				if (Thread::is_main_thread()) {
+					// The load may wait for the rendering server, which runs on this thread unless it has
+					// its own. The commands that run here may load resources themselves.
+					int load_nesting_backup = load_nesting;
+					load_nesting = 0;
+					_ensure_load_progress();
+					DEV_ASSERT(load_nesting == 0);
+					load_nesting = load_nesting_backup;
+				}
 				OS::get_singleton()->delay_usec(1000);
 			}
 		} while (wait && status == THREAD_LOAD_IN_PROGRESS && !cleaning_tasks);
@@ -1179,6 +1188,9 @@ bool ResourceLoader::_ensure_load_progress() {
 	// This may be refactored in the future to support other servers and have less coupling.
 	if (OS::get_singleton()->is_separate_thread_rendering_enabled()) {
 		return false; // Not needed.
+	}
+	if (!RenderingServer::get_singleton()) {
+		return false; // Not possible, such as in early startup or late shutdown.
 	}
 	RenderingServer::get_singleton()->sync();
 	return true;
