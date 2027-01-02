@@ -33,6 +33,22 @@
 #include "core/object/class_db.h"
 #include "core/variant/typed_array.h"
 
+// The keys of the results are only created once, as these functions are often called many times per frame.
+
+static Dictionary _shape_result_to_dictionary(const PS3DT::ShapeResult &p_result) {
+	static const String key_rid = "rid";
+	static const String key_collider_id = "collider_id";
+	static const String key_collider = "collider";
+	static const String key_shape = "shape";
+
+	Dictionary d;
+	d[key_rid] = p_result.rid;
+	d[key_collider_id] = p_result.collider_id;
+	d[key_collider] = p_result.get_collider();
+	d[key_shape] = p_result.shape;
+	return d;
+}
+
 Dictionary PhysicsDirectSpaceState3D::_intersect_ray(RequiredParam<PhysicsRayQueryParameters3D> p_ray_query) {
 	EXTRACT_PARAM_OR_FAIL_V(ray_query, p_ray_query, Dictionary());
 
@@ -43,14 +59,22 @@ Dictionary PhysicsDirectSpaceState3D::_intersect_ray(RequiredParam<PhysicsRayQue
 		return Dictionary();
 	}
 
+	static const String key_position = "position";
+	static const String key_normal = "normal";
+	static const String key_face_index = "face_index";
+	static const String key_collider_id = "collider_id";
+	static const String key_collider = "collider";
+	static const String key_shape = "shape";
+	static const String key_rid = "rid";
+
 	Dictionary d;
-	d["position"] = result.position;
-	d["normal"] = result.normal;
-	d["face_index"] = result.face_index;
-	d["collider_id"] = result.collider_id;
-	d["collider"] = result.get_collider();
-	d["shape"] = result.shape;
-	d["rid"] = result.rid;
+	d[key_position] = result.position;
+	d[key_normal] = result.normal;
+	d[key_face_index] = result.face_index;
+	d[key_collider_id] = result.collider_id;
+	d[key_collider] = result.get_collider();
+	d[key_shape] = result.shape;
+	d[key_rid] = result.rid;
 
 	return d;
 }
@@ -70,12 +94,7 @@ TypedArray<Dictionary> PhysicsDirectSpaceState3D::_intersect_point(RequiredParam
 	TypedArray<Dictionary> r;
 	r.resize(rc);
 	for (int i = 0; i < rc; i++) {
-		Dictionary d;
-		d["rid"] = ret[i].rid;
-		d["collider_id"] = ret[i].collider_id;
-		d["collider"] = ret[i].get_collider();
-		d["shape"] = ret[i].shape;
-		r[i] = d;
+		r[i] = _shape_result_to_dictionary(ret[i]);
 	}
 	return r;
 }
@@ -89,12 +108,7 @@ TypedArray<Dictionary> PhysicsDirectSpaceState3D::_intersect_shape(RequiredParam
 	TypedArray<Dictionary> ret;
 	ret.resize(rc);
 	for (int i = 0; i < rc; i++) {
-		Dictionary d;
-		d["rid"] = sr[i].rid;
-		d["collider_id"] = sr[i].collider_id;
-		d["collider"] = sr[i].get_collider();
-		d["shape"] = sr[i].shape;
-		ret[i] = d;
+		ret[i] = _shape_result_to_dictionary(sr[i]);
 	}
 
 	return ret;
@@ -144,12 +158,19 @@ Dictionary PhysicsDirectSpaceState3D::_get_rest_info(RequiredParam<PhysicsShapeQ
 		return r;
 	}
 
-	r["point"] = sri.point;
-	r["normal"] = sri.normal;
-	r["rid"] = sri.rid;
-	r["collider_id"] = sri.collider_id;
-	r["shape"] = sri.shape;
-	r["linear_velocity"] = sri.linear_velocity;
+	static const String key_point = "point";
+	static const String key_normal = "normal";
+	static const String key_rid = "rid";
+	static const String key_collider_id = "collider_id";
+	static const String key_shape = "shape";
+	static const String key_linear_velocity = "linear_velocity";
+
+	r[key_point] = sri.point;
+	r[key_normal] = sri.normal;
+	r[key_rid] = sri.rid;
+	r[key_collider_id] = sri.collider_id;
+	r[key_shape] = sri.shape;
+	r[key_linear_velocity] = sri.linear_velocity;
 
 	return r;
 }
