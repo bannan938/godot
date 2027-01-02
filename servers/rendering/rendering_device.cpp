@@ -5584,6 +5584,7 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 
 	// Erase the framebuffer corresponding to this screen from the map in case any of the operations fail.
 	screen_framebuffers.erase(p_screen);
+	screen_framebuffer_sizes.erase(p_screen);
 
 	// If this frame has already queued this swap chain for presentation, we present it and remove it from the pending list.
 	uint32_t to_present_index = 0;
@@ -5595,6 +5596,11 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 			to_present_index++;
 		}
 	}
+
+	// The size is read before the framebuffer is acquired. If the size changes after this, acquiring asks for a resize,
+	// so a framebuffer that is acquired without one has the size that was read.
+	RenderingContextDriver::SurfaceID surface = context->surface_get_from_window(p_screen);
+	Size2i framebuffer_size = Size2i(context->surface_get_width(surface), context->surface_get_height(surface));
 
 	bool resize_required = false;
 	RDD::FramebufferID framebuffer = driver->swap_chain_acquire_framebuffer(main_queue, it->value, resize_required);
@@ -5608,6 +5614,7 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 			return err;
 		}
 
+		framebuffer_size = Size2i(context->surface_get_width(surface), context->surface_get_height(surface));
 		framebuffer = driver->swap_chain_acquire_framebuffer(main_queue, it->value, resize_required);
 	}
 
@@ -5620,6 +5627,7 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 
 	// Store the framebuffer that will be used next to draw to this screen.
 	screen_framebuffers[p_screen] = framebuffer;
+	screen_framebuffer_sizes[p_screen] = framebuffer_size;
 	frames[frame].swap_chains_to_present.push_back(it->value);
 
 	return OK;
@@ -5628,6 +5636,12 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 int RenderingDevice::screen_get_width(DisplayServerEnums::WindowID p_screen) const {
 	_THREAD_SAFE_METHOD_
 
+	// From the moment a framebuffer is acquired for the screen until it is presented, its size is the one to draw with.
+	HashMap<DisplayServerEnums::WindowID, Size2i>::ConstIterator size_it = screen_framebuffer_sizes.find(p_screen);
+	if (size_it != screen_framebuffer_sizes.end()) {
+		return size_it->value.width;
+	}
+
 	RenderingContextDriver::SurfaceID surface = context->surface_get_from_window(p_screen);
 	ERR_FAIL_COND_V_MSG(surface == 0, 0, "A surface was not created for the screen.");
 	return context->surface_get_width(surface);
@@ -5635,6 +5649,12 @@ int RenderingDevice::screen_get_width(DisplayServerEnums::WindowID p_screen) con
 
 int RenderingDevice::screen_get_height(DisplayServerEnums::WindowID p_screen) const {
 	_THREAD_SAFE_METHOD_
+
+	// From the moment a framebuffer is acquired for the screen until it is presented, its size is the one to draw with.
+	HashMap<DisplayServerEnums::WindowID, Size2i>::ConstIterator size_it = screen_framebuffer_sizes.find(p_screen);
+	if (size_it != screen_framebuffer_sizes.end()) {
+		return size_it->value.height;
+	}
 
 	RenderingContextDriver::SurfaceID surface = context->surface_get_from_window(p_screen);
 	ERR_FAIL_COND_V_MSG(surface == 0, 0, "A surface was not created for the screen.");
@@ -5701,6 +5721,7 @@ Error RenderingDevice::screen_free(DisplayServerEnums::WindowID p_screen) {
 	const RDD::SwapChainID swap_chain = it->value;
 	driver->swap_chain_free(swap_chain);
 	screen_framebuffers.erase(screen);
+	screen_framebuffer_sizes.erase(screen);
 	screen_swap_chains.erase(screen);
 
 	return OK;
@@ -5724,7 +5745,7 @@ RenderingDevice::DrawListID RenderingDevice::draw_list_begin_for_screen(DisplayS
 	ERR_FAIL_COND_V_MSG(sc_it == screen_swap_chains.end(), INVALID_ID, "Screen was never prepared.");
 	ERR_FAIL_COND_V_MSG(fb_it == screen_framebuffers.end(), INVALID_ID, "Framebuffer was never prepared.");
 
-	Rect2i viewport = Rect2i(0, 0, context->surface_get_width(surface), context->surface_get_height(surface));
+	Rect2i viewport = Rect2i(0, 0, screen_get_width(p_screen), screen_get_height(p_screen));
 
 	_draw_list_start(viewport);
 #ifdef DEBUG_ENABLED
@@ -8555,6 +8576,11 @@ void RenderingDevice::_execute_frame(bool p_present) {
 		}
 
 		frames[frame].swap_chains_to_present.clear();
+
+		// The framebuffers of the screens are not in use anymore. Other threads read the sizes.
+		_THREAD_SAFE_LOCK_
+		screen_framebuffer_sizes.clear();
+		_THREAD_SAFE_UNLOCK_
 	}
 }
 

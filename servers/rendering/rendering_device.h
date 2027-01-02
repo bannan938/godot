@@ -1322,6 +1322,9 @@ private:
 	/****************/
 	HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID> screen_swap_chains;
 	HashMap<DisplayServerEnums::WindowID, RDD::FramebufferID> screen_framebuffers;
+	// The size of the surface when the framebuffer of the screen was acquired, kept until the frame is presented.
+	// Another thread can change the size of the surface in between.
+	HashMap<DisplayServerEnums::WindowID, Size2i> screen_framebuffer_sizes;
 
 	uint32_t _get_swap_chain_desired_count() const;
 
