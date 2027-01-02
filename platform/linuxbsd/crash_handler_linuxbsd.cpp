@@ -36,6 +36,7 @@
 #include "core/os/main_loop.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
+#include "core/templates/safe_refcount.h"
 #include "core/version.h"
 #include "main/main.h"
 
@@ -48,6 +49,7 @@
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <link.h>
+#include <unistd.h>
 
 #include <csignal>
 #include <cstdio>
@@ -59,6 +61,9 @@
 
 static void *bt_buffer[256];
 static size_t bt_size = 0;
+
+static thread_local bool thread_crashed = false;
+static SafeNumeric<uint32_t> crashed_thread_count;
 
 inline String find_addr2line_executable() {
 	List<String> args;
@@ -379,9 +384,23 @@ static void handle_crash(int sig) {
 }
 
 static void handle_crash_signal(int p_signal) {
-	signal(SIGSEGV, SIG_DFL);
-	signal(SIGFPE, SIG_DFL);
-	signal(SIGILL, SIG_DFL);
+	if (thread_crashed) {
+		// The crash handler crashed itself. Returning runs the faulting instruction again.
+		signal(p_signal, SIG_DFL);
+		return;
+	}
+	thread_crashed = true;
+
+	if (crashed_thread_count.increment() > 1) {
+		// Another thread crashed first. Give it time to print its backtrace, as it aborts the process afterwards.
+		// The time is limited in case it waits for a lock that this thread holds.
+		unsigned int seconds_left = 30;
+		while (seconds_left > 0) {
+			seconds_left = sleep(seconds_left);
+		}
+		signal(p_signal, SIG_DFL);
+		return;
+	}
 
 	// Get the backtrace before switching stacks, as it can't be followed afterwards.
 	bt_size = backtrace(bt_buffer, 256);
