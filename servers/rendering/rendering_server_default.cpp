@@ -128,9 +128,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	RSG::scene->update_visibility_notifiers();
 
 	GodotProfileZoneGrouped(_profile_zone, "post_draw_steps");
-	if (create_thread) {
-		callable_mp(this, &RenderingServerDefault::_run_post_draw_steps).call_deferred();
-	} else {
+	if (!create_thread) {
 		_run_post_draw_steps();
 	}
 
@@ -458,6 +456,10 @@ void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	changes = 0;
 	if (create_thread) {
 		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step);
+		// Run these here and not when the render thread is done with the frame. That moment can come before or after
+		// the main thread goes on, so a listener could be called for the frame before the one it waits for.
+		// Everything a listener asks the server from here on is queued behind the frame that was just pushed.
+		_run_post_draw_steps();
 	} else {
 		_draw(p_present, frame_step);
 	}
