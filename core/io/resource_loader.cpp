@@ -350,7 +350,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 		if (load_task.status != THREAD_LOAD_IN_PROGRESS) {
 			// Another run, started for deadlock prevention, already finished this task.
 			done_token = load_task.load_token;
-		} else if (load_task.started_load && load_task.thread_index != thread_index) {
+		} else if (load_task.started_load && (load_task.thread_index != thread_index || load_task.load_thread_id != Thread::get_caller_id())) {
 			// If we were already waiting for task completion in a previous
 			// step make sure we don't clobber the old wait.
 			if (thread_waiting_on.has(thread_index)) {
@@ -362,6 +362,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 		} else {
 			load_task.started_load = true;
 			load_task.thread_index = thread_index;
+			load_task.load_thread_id = Thread::get_caller_id();
 		}
 	}
 
@@ -466,6 +467,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 						// Take over the task. The original thread was definitely
 						// not going to make progress.
 						load_task.thread_index = thread_index;
+						load_task.load_thread_id = Thread::get_caller_id();
 						thread_waiting_on.erase(thread_index);
 						wait = false;
 					}

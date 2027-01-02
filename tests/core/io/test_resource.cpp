@@ -40,6 +40,8 @@ TEST_FORCE_LINK(test_resource)
 #include "core/object/message_queue.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
+#include "core/os/semaphore.h"
+#include "core/os/thread.h"
 #include "core/templates/safe_refcount.h"
 #include "scene/main/node.h"
 #include "tests/test_tools.h"
@@ -734,6 +736,102 @@ TEST_CASE("[Resource] Waiting for WorkerThreadPool tasks that loaded resources w
 	CHECK_MESSAGE(all_waited, "Every task should still be known to the pool when its owner waits for it.");
 	CHECK_MESSAGE(all_loaded, "Every task should have loaded its resource.");
 	CHECK_MESSAGE(!error_detector.has_error, "No load or wait should print an error.");
+}
+
+// A loader whose loads stay inside load() until the test lets them go on.
+class GatedTestLoader : public ResourceFormatLoader {
+	GDSOFTCLASS(GatedTestLoader, ResourceFormatLoader);
+
+public:
+	SafeNumeric<uint32_t> load_count;
+	Semaphore gate;
+
+	virtual Ref<Resource> load(const String &p_path, const String &p_original_path = "", Error *r_error = nullptr, bool p_use_sub_threads = false, float *r_progress = nullptr, CacheMode p_cache_mode = CACHE_MODE_REUSE) override {
+		load_count.increment();
+		gate.wait();
+		if (r_error) {
+			*r_error = OK;
+		}
+		return memnew(Resource);
+	}
+	virtual void get_recognized_extensions(List<String> *p_extensions) const override {
+		p_extensions->push_back("gated_test");
+	}
+	virtual bool handles_type(const String &p_type) const override {
+		return p_type == "Resource";
+	}
+	virtual String get_resource_type(const String &p_path) const override {
+		return p_path.has_extension("gated_test") ? "Resource" : "";
+	}
+};
+
+struct BusyPoolTestData {
+	SafeNumeric<uint32_t> started;
+	Semaphore release;
+};
+
+static void busy_pool_test_task(void *p_userdata) {
+	BusyPoolTestData *data = static_cast<BusyPoolTestData *>(p_userdata);
+	data->started.increment();
+	data->release.wait();
+}
+
+struct OutsideThreadLoadTestData {
+	String path;
+	Ref<Resource> resource;
+};
+
+static void outside_thread_test_load(void *p_userdata) {
+	OutsideThreadLoadTestData *data = static_cast<OutsideThreadLoadTestData *>(p_userdata);
+	data->resource = ResourceLoader::load(data->path);
+}
+
+TEST_CASE("[Resource] Two threads outside the WorkerThreadPool loading a resource whose threaded load has not started") {
+	Ref<GatedTestLoader> loader = memnew(GatedTestLoader);
+	ResourceLoader::add_resource_format_loader(loader);
+	const String path = "res://two_outside_threads.gated_test";
+
+	// Keep every pool thread busy, so that the task of the threaded load stays in the queue.
+	BusyPoolTestData busy;
+	LocalVector<WorkerThreadPool::TaskID> busy_tasks;
+	const uint32_t pool_threads = WorkerThreadPool::get_singleton()->get_thread_count();
+	for (uint32_t i = 0; i < pool_threads; i++) {
+		busy_tasks.push_back(WorkerThreadPool::get_singleton()->add_native_task(&busy_pool_test_task, &busy, true));
+	}
+	while (busy.started.get() < pool_threads) {
+		OS::get_singleton()->delay_usec(1000);
+	}
+
+	CHECK(ResourceLoader::load_threaded_request(path) == OK);
+
+	OutsideThreadLoadTestData data[2];
+	Thread threads[2];
+	data[0].path = path;
+	data[1].path = path;
+	threads[0].start(&outside_thread_test_load, &data[0]);
+	while (loader->load_count.get() == 0) {
+		OS::get_singleton()->delay_usec(1000);
+	}
+	// The first thread is inside the load now. The second one has to wait for it.
+	threads[1].start(&outside_thread_test_load, &data[1]);
+	OS::get_singleton()->delay_usec(200000);
+	const uint32_t load_count = loader->load_count.get();
+
+	loader->gate.post(2);
+	threads[0].wait_to_finish();
+	threads[1].wait_to_finish();
+	busy.release.post(pool_threads);
+	for (const WorkerThreadPool::TaskID &task : busy_tasks) {
+		WorkerThreadPool::get_singleton()->wait_for_task_completion(task);
+	}
+	Ref<Resource> requested = ResourceLoader::load_threaded_get(path);
+
+	CHECK_MESSAGE(load_count == 1, "The resource should be loaded by one thread only.");
+	CHECK_MESSAGE(data[0].resource.is_valid(), "The first thread should get the resource.");
+	CHECK_MESSAGE(data[0].resource == data[1].resource, "Both threads should get the same resource.");
+	CHECK_MESSAGE(data[0].resource == requested, "The threaded load should give the same resource.");
+
+	ResourceLoader::remove_resource_format_loader(loader);
 }
 
 TEST_CASE("[Resource] Breaking circular references on save") {
