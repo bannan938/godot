@@ -567,23 +567,33 @@ namespace Godot.Collections
         /// <returns>An enumerator.</returns>
         public IEnumerator<KeyValuePair<Variant, Variant>> GetEnumerator()
         {
-            for (int i = 0; i < Count; i++)
+            // Keeps the position of the last pair, as finding a pair by its index walks from the start.
+            int size = 0;
+            ulong orderVersion = 0;
+            IntPtr position = default;
+
+            // `Count` is only needed at the end. It is much faster than a call that finds no pair.
+            for (int i = 0; (i < size || i < Count) &&
+                TryGetNextKeyValuePair(i, ref size, ref orderVersion, ref position, out var pair); i++)
             {
-                yield return GetKeyValuePair(i);
+                yield return pair;
             }
         }
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-        private KeyValuePair<Variant, Variant> GetKeyValuePair(int index)
+        private bool TryGetNextKeyValuePair(int index, ref int size, ref ulong orderVersion, ref IntPtr position,
+            out KeyValuePair<Variant, Variant> pair)
         {
             var self = (godot_dictionary)NativeValue;
-            NativeFuncs.godotsharp_dictionary_key_value_pair_at(ref self, index,
+            bool found = NativeFuncs.godotsharp_dictionary_next_key_value_pair(ref self, index,
+                ref size, ref orderVersion, ref position,
                 out godot_variant key,
-                out godot_variant value);
+                out godot_variant value).ToBool();
             GC.KeepAlive(this);
-            return new KeyValuePair<Variant, Variant>(Variant.CreateTakingOwnershipOfDisposableValue(key),
+            pair = new KeyValuePair<Variant, Variant>(Variant.CreateTakingOwnershipOfDisposableValue(key),
                 Variant.CreateTakingOwnershipOfDisposableValue(value));
+            return found;
         }
 
         /// <summary>
@@ -869,19 +879,24 @@ namespace Godot.Collections
 
         IEnumerable<TValue> IReadOnlyDictionary<TKey, TValue>.Values => Values;
 
-        private KeyValuePair<TKey, TValue> GetKeyValuePair(int index)
+        private bool TryGetNextKeyValuePair(int index, ref int size, ref ulong orderVersion, ref IntPtr position,
+            out KeyValuePair<TKey, TValue> pair)
         {
             var self = (godot_dictionary)_underlyingDict.NativeValue;
-            NativeFuncs.godotsharp_dictionary_key_value_pair_at(ref self, index,
+            bool found = NativeFuncs.godotsharp_dictionary_next_key_value_pair(ref self, index,
+                ref size, ref orderVersion, ref position,
                 out godot_variant key,
-                out godot_variant value);
+                out godot_variant value).ToBool();
             GC.KeepAlive(this);
             using (key)
             using (value)
             {
-                return new KeyValuePair<TKey, TValue>(
-                    VariantUtils.ConvertTo<TKey>(key),
-                    VariantUtils.ConvertTo<TValue>(value));
+                pair = found ?
+                    new KeyValuePair<TKey, TValue>(
+                        VariantUtils.ConvertTo<TKey>(key),
+                        VariantUtils.ConvertTo<TValue>(value)) :
+                    default;
+                return found;
             }
         }
 
@@ -1050,9 +1065,9 @@ namespace Godot.Collections
                 throw new ArgumentException(
                     "Destination array was not long enough. Check destIndex and length, and the array's lower bounds.");
 
-            for (int i = 0; i < count; i++)
+            foreach (var pair in this)
             {
-                array[arrayIndex] = GetKeyValuePair(i);
+                array[arrayIndex] = pair;
                 arrayIndex++;
             }
         }
@@ -1093,9 +1108,16 @@ namespace Godot.Collections
         /// <returns>An enumerator.</returns>
         public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator()
         {
-            for (int i = 0; i < Count; i++)
+            // Keeps the position of the last pair, as finding a pair by its index walks from the start.
+            int size = 0;
+            ulong orderVersion = 0;
+            IntPtr position = default;
+
+            // `Count` is only needed at the end. It is much faster than a call that finds no pair.
+            for (int i = 0; (i < size || i < Count) &&
+                TryGetNextKeyValuePair(i, ref size, ref orderVersion, ref position, out var pair); i++)
             {
-                yield return GetKeyValuePair(i);
+                yield return pair;
             }
         }
 

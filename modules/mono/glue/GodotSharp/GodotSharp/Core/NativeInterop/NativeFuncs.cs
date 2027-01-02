@@ -458,8 +458,8 @@ namespace Godot.NativeInterop
 
         public static partial int godotsharp_dictionary_count(ref godot_dictionary p_self);
 
-        public static partial void godotsharp_dictionary_key_value_pair_at(scoped ref godot_dictionary p_self, int p_index,
-            out godot_variant r_key, out godot_variant r_value);
+        public static partial godot_bool godotsharp_dictionary_next_key_value_pair(scoped ref godot_dictionary p_self, int p_index,
+            ref int r_size, ref ulong r_order_version, ref IntPtr r_position, out godot_variant r_key, out godot_variant r_value);
 
         public static partial void godotsharp_dictionary_add(ref godot_dictionary p_self, in godot_variant p_key,
             in godot_variant p_value);

@@ -47,6 +47,10 @@ struct DictionaryPrivate {
 	ContainerTypeValidate typed_key;
 	ContainerTypeValidate typed_value;
 	Variant *typed_fallback = nullptr; // Allows a typed dictionary to return dummy values when attempting an invalid access.
+	// Changes whenever entries are removed or reordered, see `next_entry()`. Adding an entry doesn't move the others, even if the map grows.
+	// Increased before the change, as freeing an entry can run code that uses this dictionary. If several entries are freed,
+	// also increased after it, as that code may have got the position of an entry that was freed later.
+	uint64_t order_version = 0;
 };
 
 Dictionary::ConstIterator Dictionary::begin() const {
@@ -264,6 +268,7 @@ bool Dictionary::erase(const Variant &p_key) {
 	ERR_FAIL_NULL_V(key, false);
 
 	ERR_FAIL_COND_V_MSG(_p->read_only, false, "Dictionary is in read-only state.");
+	_p->order_version++;
 	return _p->variant_map.erase(*key);
 }
 
@@ -324,7 +329,9 @@ void Dictionary::reserve(int p_new_capacity) {
 
 void Dictionary::clear() {
 	ERR_FAIL_COND_MSG(_p->read_only, "Dictionary is in read-only state.");
+	_p->order_version++;
 	_p->variant_map.clear();
+	_p->order_version++;
 }
 
 struct _DictionaryVariantSort {
@@ -341,6 +348,7 @@ struct _DictionaryVariantSort {
 
 void Dictionary::sort() {
 	ERR_FAIL_COND_MSG(_p->read_only, "Dictionary is in read-only state.");
+	_p->order_version++;
 	_p->variant_map.sort_custom<_DictionaryVariantSort>();
 }
 
@@ -450,7 +458,9 @@ void Dictionary::assign(const Dictionary &p_dictionary) {
 		// From same to same or,
 		// from anything to variants or,
 		// from subclasses to base classes.
+		_p->order_version++;
 		_p->variant_map = p_dictionary._p->variant_map;
+		_p->order_version++;
 		return;
 	}
 
@@ -575,7 +585,9 @@ void Dictionary::assign(const Dictionary &p_dictionary) {
 		variant_map.insert(key_data[i], value_data[i]);
 	}
 
+	_p->order_version++;
 	_p->variant_map = std::move(variant_map);
+	_p->order_version++;
 }
 
 const Variant *Dictionary::next(const Variant *p_key) const {
@@ -603,6 +615,34 @@ const Variant *Dictionary::next(const Variant *p_key) const {
 	}
 
 	return nullptr;
+}
+
+// For enumerators. Gives the same entry as `get_key_at_index()`, without walking from the start each time.
+// `r_order_version` and `r_position` must be those of the previous call with the previous index, unless `p_index` is 0.
+// `r_size` is only an output.
+bool Dictionary::next_entry(int p_index, int &r_size, uint64_t &r_order_version, ConstIterator &r_position, Variant &r_key, Variant &r_value) const {
+	r_size = _p->variant_map.size();
+	if (p_index >= r_size) {
+		return false;
+	}
+
+	if (p_index > 0 && r_order_version == _p->order_version) {
+		++r_position;
+	} else {
+		// The previous entry may be freed or at another index.
+		r_position = _p->variant_map.begin();
+		for (int i = 0; i < p_index; i++) {
+			++r_position;
+		}
+		r_order_version = _p->order_version;
+	}
+	if (!r_position) {
+		return false; // Called while an entry is being freed, which is already removed but still counted in the size.
+	}
+
+	r_key = r_position->key;
+	r_value = r_position->value;
+	return true;
 }
 
 Dictionary Dictionary::duplicate(bool p_deep) const {
