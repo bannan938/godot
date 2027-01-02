@@ -1964,10 +1964,11 @@ void CSharpInstance::mono_object_disposed(GCHandleIntPtr p_gchandle_to_free) {
 	CSharpLanguage::get_singleton()->release_script_gchandle_thread_safe(p_gchandle_to_free, gchandle);
 }
 
-void CSharpInstance::mono_object_disposed_baseref(GCHandleIntPtr p_gchandle_to_free, bool p_is_finalizer, bool &r_delete_owner, bool &r_remove_script_instance) {
+void CSharpInstance::mono_object_disposed_baseref(GCHandleIntPtr p_gchandle_to_free, bool p_is_finalizer, bool &r_delete_owner, bool &r_remove_script_instance, bool &r_unreference_owner) {
 	MutexLock lock(CSharpLanguage::get_singleton()->language_bind_mutex);
 
 	r_remove_script_instance = false;
+	r_unreference_owner = false;
 
 	RefCounted *rc_owner = static_cast<RefCounted *>(owner);
 
@@ -1991,6 +1992,30 @@ void CSharpInstance::mono_object_disposed_baseref(GCHandleIntPtr p_gchandle_to_f
 	if (p_is_finalizer) {
 		MutexLock handle_lock(CSharpLanguage::get_singleton()->script_gchandle_release_mutex); // See: is_state_lost()
 		state_lost = true;
+	}
+
+	if (!p_is_finalizer && unsafe_referenced) {
+		// Dispose() was called. Another thread may give up the last other reference at any time, and once
+		// the managed reference is gone as well, nothing keeps the owner and this script instance alive.
+		// So the caller gets two references to give up after it has removed the script instance.
+		// With two, the count can't fall to 1 or rise to 2 from another thread in the meantime,
+		// so no other thread enters `refcount_incremented()` or `refcount_decremented()` of this instance.
+
+		if (p_gchandle_to_free.value) {
+			// The managed instance is still alive, so the handle is its handle, even if another thread
+			// has swapped it for a new one in the meantime. Without a handle, nothing is swapped below.
+			MutexLock handle_lock(CSharpLanguage::get_singleton()->script_gchandle_release_mutex);
+			gchandle.release();
+		}
+
+		rc_owner->reference();
+		rc_owner->reference();
+		_unreference_owner_unsafe();
+
+		r_delete_owner = false;
+		r_remove_script_instance = true;
+		r_unreference_owner = true;
+		return;
 	}
 
 	if (_unreference_owner_unsafe()) {

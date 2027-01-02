@@ -432,8 +432,10 @@ public:
 	/*
 	 * If 'r_delete_owner' is set to true, the caller must memdelete the script instance's owner. Otherwise, if
 	 * 'r_remove_script_instance' is set to true, the caller must destroy the script instance by removing it from its owner.
+	 * If 'r_unreference_owner' is set to true, the caller holds two references to the owner. After removing the script
+	 * instance it must call unreference() on the owner twice, and memdelete the owner if the second call returns true.
 	 */
-	void mono_object_disposed_baseref(GCHandleIntPtr p_gchandle_to_free, bool p_is_finalizer, bool &r_delete_owner, bool &r_remove_script_instance);
+	void mono_object_disposed_baseref(GCHandleIntPtr p_gchandle_to_free, bool p_is_finalizer, bool &r_delete_owner, bool &r_remove_script_instance, bool &r_unreference_owner);
 
 	void connect_event_signals();
 	void disconnect_event_signals();

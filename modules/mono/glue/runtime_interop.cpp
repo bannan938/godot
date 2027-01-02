@@ -177,14 +177,24 @@ void godotsharp_internal_refcounted_disposed(Object *p_ptr, GCHandleIntPtr p_gch
 			if (!cs_instance->is_destructing_script_instance()) {
 				bool delete_owner;
 				bool remove_script_instance;
+				bool unreference_owner;
 
 				cs_instance->mono_object_disposed_baseref(p_gchandle_to_free, p_is_finalizer,
-						delete_owner, remove_script_instance);
+						delete_owner, remove_script_instance, unreference_owner);
 
 				if (delete_owner) {
 					memdelete(rc);
-				} else if (remove_script_instance) {
-					rc->set_script_instance(nullptr);
+				} else {
+					if (remove_script_instance) {
+						rc->set_script_instance(nullptr);
+					}
+					if (unreference_owner) {
+						// Nothing may use the object after the last of these two.
+						rc->unreference();
+						if (rc->unreference()) {
+							memdelete(rc);
+						}
+					}
 				}
 			}
 			return;
