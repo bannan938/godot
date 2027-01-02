@@ -278,8 +278,7 @@ GCHandleIntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(Obj
 		return gchandle.get_intptr(); // Another thread already created a new one.
 	}
 
-	CSharpLanguage::get_singleton()->release_script_gchandle(gchandle);
-	script_binding.inited = false;
+	CSharpLanguage::reset_binding_thread_safe(script_binding);
 
 	// Create a new one
 
@@ -297,20 +296,7 @@ GCHandleIntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(Obj
 
 	ERR_FAIL_NULL_V(strong_gchandle.value, { nullptr });
 
-	gchandle = MonoGCHandleData(strong_gchandle, gdmono::GCHandleType::STRONG_HANDLE);
-	script_binding.inited = true;
-
-	// Tie managed to unmanaged
-	RefCounted *rc = Object::cast_to<RefCounted>(p_unmanaged);
-
-	if (rc) {
-		// Unsafe refcount increment. The managed instance also counts as a reference.
-		// This way if the unmanaged world has no references to our owner
-		// but the managed instance is alive, the refcount will be 1 instead of 0.
-		// See: godot_icall_RefCounted_Dtor(MonoObject *p_obj, Object *p_ptr)
-		rc->reference();
-		CSharpLanguage::get_singleton()->post_unsafe_reference(rc);
-	}
+	CSharpLanguage::tie_binding_to_managed_thread_safe(script_binding, p_unmanaged, strong_gchandle);
 
 	return gchandle.get_intptr();
 }

@@ -548,6 +548,8 @@ public:
 	static void release_script_gchandle(MonoGCHandleData &p_gchandle);
 	static void release_script_gchandle_thread_safe(GCHandleIntPtr p_gchandle_to_free, MonoGCHandleData &r_gchandle);
 	static void release_binding_gchandle_thread_safe(GCHandleIntPtr p_gchandle_to_free, CSharpScriptBinding &r_script_binding);
+	static void reset_binding_thread_safe(CSharpScriptBinding &r_script_binding);
+	static void tie_binding_to_managed_thread_safe(CSharpScriptBinding &r_script_binding, Object *p_object, GCHandleIntPtr p_strong_gchandle);
 
 	bool debug_break(const String &p_error, bool p_allow_continue = true);
 	bool debug_break_parse(const String &p_file, int p_line, const String &p_error);
