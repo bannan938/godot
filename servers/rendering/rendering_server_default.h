@@ -711,6 +711,10 @@ public:
 	FUNC2(visibility_notifier_set_aabb, RID, const AABB &)
 	FUNC3(visibility_notifier_set_callbacks, RID, const Callable &, const Callable &)
 
+	// The render thread reads the mode when it presents a frame, so it is set there as well.
+	FUNC1(set_cpu_gpu_sync_mode, RSE::CpuGpuSyncMode)
+	FUNC0RC(RSE::CpuGpuSyncMode, get_cpu_gpu_sync_mode)
+
 #undef server_name
 #undef ServerName
 //from now on, calls forwarded to this singleton
@@ -1224,11 +1228,6 @@ public:
 	/* INTERPOLATION */
 
 	virtual void set_physics_interpolation_enabled(bool p_enabled) override;
-
-	/* SYNCHRONIZATION */
-
-	virtual void set_cpu_gpu_sync_mode(RSE::CpuGpuSyncMode p_sync_mode) override;
-	virtual RSE::CpuGpuSyncMode get_cpu_gpu_sync_mode() const override;
 
 	/* EVENT QUEUING */
 
