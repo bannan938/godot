@@ -46,7 +46,6 @@
 #include <psapi.h>
 
 #include <algorithm>
-#include <csignal>
 #include <cstdlib>
 #include <iterator>
 #include <vector>
@@ -336,7 +335,7 @@ static String find_debugsymbols(const String &p_exec_path) {
 	return p_exec_path;
 }
 
-extern void CrashHandlerException(int signal) {
+static void handle_crash(DWORD p_exception_code) {
 	CrashHandlerData data;
 
 	if (OS::get_singleton() == nullptr || OS::get_singleton()->is_disable_crash_handler() || IsDebuggerPresent()) {
@@ -358,7 +357,7 @@ extern void CrashHandlerException(int signal) {
 	}
 
 	print_error("\n================================================================");
-	print_error(vformat("%s: Program crashed with signal %d", __FUNCTION__, signal));
+	print_error(vformat("CrashHandlerException: Program crashed with exception 0x%08X", (uint64_t)p_exception_code));
 
 	// Print the engine version just before, so that people are reminded to include the version in backtrace reports.
 	if (String(GODOT_VERSION_HASH).is_empty()) {
@@ -419,6 +418,44 @@ extern void CrashHandlerException(int signal) {
 		}
 	}
 }
+
+static LPTOP_LEVEL_EXCEPTION_FILTER previous_exception_filter = nullptr;
+static volatile LONG crashed_thread_id = 0;
+
+static LONG WINAPI crash_exception_filter(EXCEPTION_POINTERS *p_exception) {
+	const DWORD exception_code = p_exception->ExceptionRecord->ExceptionCode;
+	switch (exception_code) {
+		case EXCEPTION_ACCESS_VIOLATION:
+		case EXCEPTION_ILLEGAL_INSTRUCTION:
+		case EXCEPTION_PRIV_INSTRUCTION:
+		case EXCEPTION_INT_DIVIDE_BY_ZERO:
+		case EXCEPTION_FLT_DENORMAL_OPERAND:
+		case EXCEPTION_FLT_DIVIDE_BY_ZERO:
+		case EXCEPTION_FLT_INEXACT_RESULT:
+		case EXCEPTION_FLT_INVALID_OPERATION:
+		case EXCEPTION_FLT_OVERFLOW:
+		case EXCEPTION_FLT_UNDERFLOW:
+			break;
+		default:
+			// Not a crash of the engine, such as an exception of C++ or .NET.
+			return previous_exception_filter ? previous_exception_filter(p_exception) : EXCEPTION_CONTINUE_SEARCH;
+	}
+
+	const LONG thread_id = (LONG)GetCurrentThreadId();
+	const LONG first_thread_id = InterlockedCompareExchange(&crashed_thread_id, thread_id, 0);
+	if (first_thread_id == 0) {
+		handle_crash(exception_code);
+	} else if (first_thread_id != thread_id) {
+		// Another thread crashed first. Give it time to print its backtrace, as the process ends afterwards.
+		// The time is limited in case it waits for a lock that this thread holds.
+		Sleep(30000);
+	}
+	// Otherwise, the crash handler crashed itself.
+
+	// A filter that was set before ours, such as the one of a crash reporter, may still want to handle the crash.
+	// If there is none, Windows ends the process, and the exception code becomes the exit code.
+	return previous_exception_filter ? previous_exception_filter(p_exception) : EXCEPTION_CONTINUE_SEARCH;
+}
 #endif
 
 CrashHandler::CrashHandler() {
@@ -433,19 +470,14 @@ void CrashHandler::disable() {
 		return;
 	}
 
-#if defined(CRASH_HANDLER_EXCEPTION)
-	signal(SIGSEGV, nullptr);
-	signal(SIGFPE, nullptr);
-	signal(SIGILL, nullptr);
-#endif
-
+	// The exception filter stays in place and checks this. Restoring the previous one could remove a filter that was
+	// set later, such as the one of .NET.
 	disabled = true;
 }
 
 void CrashHandler::initialize() {
 #if defined(CRASH_HANDLER_EXCEPTION)
-	signal(SIGSEGV, CrashHandlerException);
-	signal(SIGFPE, CrashHandlerException);
-	signal(SIGILL, CrashHandlerException);
+	// Unlike the handlers set with `signal()`, which only apply to the calling thread, this applies to all threads.
+	previous_exception_filter = SetUnhandledExceptionFilter(crash_exception_filter);
 #endif
 }
