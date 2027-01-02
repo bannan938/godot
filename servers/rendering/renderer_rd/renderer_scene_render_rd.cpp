@@ -476,6 +476,9 @@ void RendererSceneRenderRD::_render_buffers_motion_blur(const RenderDataRD *p_re
 	if (can_use_effects && using_motion_blur) {
 		RENDER_TIMESTAMP("Motion Blur");
 		motion_blur->motion_blur_compute(rb, p_render_data->camera_attributes, p_render_data->scene_data, p_render_data->transparent_bg, time_step, copy_effects);
+	} else if (rb->has_texture(RB_SCOPE_MOTION_BLUR, RB_TEX_BLUR_OUTPUT)) {
+		// Motion blur was turned off. Its buffers would otherwise stay until the viewport changes size.
+		rb->clear_context(RB_SCOPE_MOTION_BLUR);
 	}
 }
 
@@ -518,6 +521,20 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	// Lens effects are applied to the finished image as well, after any upscaling and sharpening.
 	bool use_lens_effects = can_use_effects && RSG::camera_attributes->camera_attributes_uses_lens_effects(p_render_data->camera_attributes);
 	bool using_scaling_pass = spatial_upscaler || use_sharpening || use_lens_effects || ((use_fxaa || use_smaa) && (scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR || scale_mode == RSE::VIEWPORT_SCALING_3D_MODE_NEAREST));
+	// With lens effects, an upscaler or the sharpening writes to an intermediate buffer, which the lens effects read.
+	// Without either of them the lens effects read the tonemapped image, and scale it if needed.
+	bool lens_effects_need_buffer = use_lens_effects && (spatial_upscaler || use_sharpening);
+
+	// The intermediate buffers of effects that were turned off would otherwise stay until the viewport changes size.
+	if (!lens_effects_need_buffer && rb->has_texture(SNAME("LensEffects"), SNAME("source"))) {
+		rb->clear_context(SNAME("LensEffects"));
+	}
+	if (!use_sharpening && rb->has_texture(SNAME("Sharpening"), SNAME("source"))) {
+		rb->clear_context(SNAME("Sharpening"));
+	}
+	if (!using_scaling_pass && !use_smaa && rb->has_texture(SNAME("Tonemapper"), SNAME("destination"))) {
+		rb->clear_context(SNAME("Tonemapper"));
+	}
 
 	RID render_target = rb->get_render_target();
 	RID color_texture = use_upscaled_texture ? rb->get_upscaled_texture() : rb->get_internal_texture();
@@ -913,9 +930,6 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	if (rb.is_valid() && using_scaling_pass) {
 		RD::get_singleton()->draw_command_begin_label(spatial_upscaler ? spatial_upscaler->get_label() : "3D Viewport Scaling");
 
-		// With lens effects, an upscaler or the sharpening writes to an intermediate buffer, which the lens effects read.
-		// Without either of them the lens effects read the tonemapped image, and scale it if needed.
-		bool lens_effects_need_buffer = use_lens_effects && (spatial_upscaler || use_sharpening);
 		if (lens_effects_need_buffer) {
 			rb->create_texture(SNAME("LensEffects"), SNAME("source"), rb->get_base_data_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, target_size, 0, 1, true, true);
 		}
