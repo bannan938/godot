@@ -1746,7 +1746,7 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 		const PagedArray<RenderGeometryInstance *> &instances = raytracing_instances[mask - 1];
 		for (uint32_t i = 0; i < (uint32_t)instances.size(); i++) {
 			const GeometryInstanceForwardClustered *inst = static_cast<const GeometryInstanceForwardClustered *>(instances[i]);
-			if (inst->data->base_type != RSE::INSTANCE_MESH) {
+			if (inst->data->base_type != RSE::INSTANCE_MESH && inst->data->base_type != RSE::INSTANCE_MULTIMESH) {
 				continue;
 			}
 
@@ -1768,6 +1768,14 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 			if (instance_mask == 0) {
 				continue;
 			}
+
+			// A MultiMesh is there once for each of its instances. Their data is fetched for the first surface that needs it.
+			const bool is_multimesh = inst->data->base_type == RSE::INSTANCE_MULTIMESH;
+			bool multimesh_data_pending = is_multimesh;
+			const float *multimesh_data = nullptr;
+			uint32_t multimesh_stride = 0;
+			bool multimesh_format_2d = false;
+			uint32_t transform_count = 1;
 
 			for (const GeometryInstanceSurfaceDataCache *surf = inst->surface_caches; surf != nullptr; surf = surf->next) {
 				if (surf->primitive != RSE::PRIMITIVE_TRIANGLES) {
@@ -1796,23 +1804,29 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 					continue;
 				}
 
+				if (multimesh_data_pending) {
+					multimesh_data_pending = false;
+					transform_count = mesh_storage->multimesh_get_raytracing_transforms(inst->data->base, multimesh_data, multimesh_stride, multimesh_format_2d);
+				}
+				if (transform_count == 0) {
+					// A MultiMesh that is left out. Its structures are not needed then.
+					break;
+				}
+
 				RD::AccelerationStructureInstance tlas_instance;
-				tlas_instance.transform = inst->transform;
+				bool compressed = false;
+				AABB surface_aabb;
 				if (inst->mesh_instance.is_valid() && mesh_storage->mesh_instance_surface_is_deformed(inst->mesh_instance, surf->surface_index)) {
 					tlas_instance.blas = mesh_storage->mesh_instance_surface_get_raytracing_blas(inst->mesh_instance, surf->surface_index);
 				} else {
 					tlas_instance.blas = mesh_storage->mesh_surface_get_raytracing_blas(surf->surface);
 					if (mesh_storage->mesh_surface_get_format(surf->surface) & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
-						tlas_instance.transform = RendererRD::MeshStorage::raytracing_get_compressed_surface_transform(inst->transform, mesh_storage->mesh_surface_get_aabb(surf->surface));
+						compressed = true;
+						surface_aabb = mesh_storage->mesh_surface_get_aabb(surf->surface);
 					}
 				}
 				if (tlas_instance.blas.is_null()) {
 					// Not built yet, or of a kind that can't be built.
-					continue;
-				}
-				// A transform that can't be inverted is not allowed in an acceleration structure. Hiding an object with a scale of zero is common.
-				const real_t determinant = tlas_instance.transform.basis.determinant();
-				if (determinant == 0.0 || !Math::is_finite(determinant)) {
 					continue;
 				}
 
@@ -1845,7 +1859,21 @@ bool RenderForwardClustered::_raytracing_update_tlas(Ref<RenderBufferDataForward
 						// The shader that traces the rays looks up where the surface has holes.
 						tlas_instance.flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT);
 					}
-					raytracing_tlas_instances.push_back(tlas_instance);
+					for (uint32_t k = 0; k < transform_count; k++) {
+						tlas_instance.transform = inst->transform;
+						if (is_multimesh) {
+							tlas_instance.transform = inst->transform * RendererRD::MeshStorage::raytracing_get_multimesh_instance_transform(multimesh_data + k * multimesh_stride, multimesh_format_2d);
+						}
+						if (compressed) {
+							tlas_instance.transform = RendererRD::MeshStorage::raytracing_get_compressed_surface_transform(tlas_instance.transform, surface_aabb);
+						}
+						// A transform that can't be inverted is not allowed in an acceleration structure. Hiding an object with a scale of zero is common.
+						const real_t determinant = tlas_instance.transform.basis.determinant();
+						if (determinant == 0.0 || !Math::is_finite(determinant)) {
+							continue;
+						}
+						raytracing_tlas_instances.push_back(tlas_instance);
+					}
 				}
 			}
 		}
