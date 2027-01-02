@@ -237,7 +237,7 @@ void ResourceLoader::LoadToken::clear() {
 			} else {
 				DEV_ASSERT(thread_load_tasks.has(local_path));
 				ThreadLoadTask &load_task = thread_load_tasks[local_path];
-				if (load_task.task_id && !load_task.awaited) {
+				if (load_task.task_id && !load_task.awaited && !load_task.task_borrowed) {
 					task_to_await = load_task.task_id;
 				}
 				// Removing a task which is still in progress would be catastrophic.
@@ -856,6 +856,17 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 			WorkerThreadPool::TaskID tid = WorkerThreadPool::get_singleton()->get_caller_task_id();
 			if (tid != WorkerThreadPool::INVALID_TASK_ID) {
 				load_task_ptr->task_id = tid;
+				// A load can be run by the thread that collects it, so the current task may be one of the user
+				// or the task of another load. Only a task that the loader created for a load is its own.
+				if (!curr_load_task || curr_load_task->task_id != tid || curr_load_task->task_borrowed) {
+					load_task_ptr->task_borrowed = true;
+					for (const KeyValue<String, ThreadLoadTask> &E : thread_load_tasks) {
+						if (E.value.task_id == tid && !E.value.task_borrowed) {
+							load_task_ptr->task_borrowed = false;
+							break;
+						}
+					}
+				}
 			} else {
 				load_task_ptr->thread_id = Thread::get_caller_id();
 			}
