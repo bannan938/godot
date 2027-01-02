@@ -234,6 +234,17 @@ public:
 				mid_joint_solver_info->current_gpose.normalize();
 			}
 		}
+
+		~TwoBoneIK3DSetting() {
+			if (root_joint_solver_info) {
+				memdelete(root_joint_solver_info);
+				root_joint_solver_info = nullptr;
+			}
+			if (mid_joint_solver_info) {
+				memdelete(mid_joint_solver_info);
+				mid_joint_solver_info = nullptr;
+			}
+		}
 	};
 
 protected:

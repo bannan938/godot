@@ -106,6 +106,13 @@ public:
 
 		// To process.
 		SpringBone3DVerletInfo *verlet = nullptr;
+
+		~SpringBone3DJointSetting() {
+			if (verlet) {
+				memdelete(verlet);
+				verlet = nullptr;
+			}
+		}
 	};
 
 	struct SpringBone3DSetting {
@@ -152,6 +159,16 @@ public:
 		bool simulation_dirty = false;
 		Transform3D cached_center;
 		Transform3D cached_inverted_center;
+
+		~SpringBone3DSetting() {
+			for (uint32_t i = 0; i < joints.size(); i++) {
+				if (joints[i]) {
+					memdelete(joints[i]);
+					joints[i] = nullptr;
+				}
+			}
+			joints.clear();
+		}
 	};
 
 protected:
