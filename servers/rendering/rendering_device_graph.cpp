@@ -613,6 +613,12 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 #if USE_BUFFER_BARRIERS
 				_add_buffer_barrier_to_command(resource_tracker->buffer_driver_id, resource_tracker->usage_access, new_usage_access, r_command->buffer_barrier_index, r_command->buffer_barrier_count);
 #endif
+				if (!write_usage) {
+					// A command that only reads is made adjacent to the last command that wrote, not to the ones that read with another usage since,
+					// but the barrier names their access. Add their stages, or the access has no stage that supports it. The barrier is needed even
+					// between two reads: the write was only made visible to the access and stage of the earlier read.
+					r_command->previous_stages = r_command->previous_stages | search_tracker->current_frame_stages;
+				}
 				// Memory barriers are pushed regardless of buffer barriers being used or not.
 				r_command->memory_barrier.src_access = r_command->memory_barrier.src_access | resource_tracker->usage_access;
 				r_command->memory_barrier.dst_access = r_command->memory_barrier.dst_access | new_usage_access;
