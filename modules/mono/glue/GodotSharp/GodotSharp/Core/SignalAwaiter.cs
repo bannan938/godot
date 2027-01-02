@@ -12,11 +12,14 @@ namespace Godot
 
         public SignalAwaiter(GodotObject source, StringName signal, GodotObject target)
         {
-            var awaiterGcHandle = CustomGCHandle.AllocStrong(this);
+            // These throw for an object that was freed, so get them before the handle is allocated.
+            IntPtr sourcePtr = GodotObject.GetPtr(source);
+            IntPtr targetPtr = GodotObject.GetPtr(target);
             using godot_string_name signalSrc = NativeFuncs.godotsharp_string_name_new_copy(
                 (godot_string_name)(signal?.NativeValue ?? default));
-            NativeFuncs.godotsharp_internal_signal_awaiter_connect(GodotObject.GetPtr(source), in signalSrc,
-                GodotObject.GetPtr(target), GCHandle.ToIntPtr(awaiterGcHandle));
+            var awaiterGcHandle = CustomGCHandle.AllocStrong(this);
+            NativeFuncs.godotsharp_internal_signal_awaiter_connect(sourcePtr, in signalSrc,
+                targetPtr, GCHandle.ToIntPtr(awaiterGcHandle));
             GC.KeepAlive(source);
             GC.KeepAlive(signal);
             GC.KeepAlive(target);
