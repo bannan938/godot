@@ -2195,6 +2195,13 @@ void CSharpInstance::notification(int p_notification, bool p_reversed) {
 }
 
 void CSharpInstance::_call_notification(int p_notification, bool p_reversed) const {
+	ERR_FAIL_COND(script.is_null());
+
+	// Most scripts don't override `_Notification`, and nodes get notifications every frame.
+	if (!script->has_notification_method && likely(!script->should_fallback_to_legacy_trampolines)) {
+		return;
+	}
+
 	Variant arg = p_notification;
 	const Variant *args[1] = { &arg };
 
@@ -2570,6 +2577,7 @@ void CSharpScript::update_script_class_info(Ref<CSharpScript> p_script) {
 	GDMonoCache::managed_callbacks.ScriptManagerBridge_UpdateScriptTrampolines(
 			p_script.ptr(), &p_script->should_fallback_to_legacy_trampolines,
 			&_try_add_method_tramp, &_try_add_property_tramp, &_try_add_raise_signal_tramp);
+	p_script->has_notification_method = p_script->method_trampolines.has(MethodKey{ SNAME("_notification"), 1 });
 
 	TypeInfo type_info;
 

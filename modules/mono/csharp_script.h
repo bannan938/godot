@@ -236,6 +236,8 @@ private:
 	/// Also includes event signals declared in inherited scripts.
 	AHashMap<SignalKey, godotsharp::RaiseSignalTrampoline> raise_signal_trampolines;
 	bool should_fallback_to_legacy_trampolines = true;
+	/// Whether this script or a script it inherits from overrides `_Notification`.
+	bool has_notification_method = false;
 
 	bool _has_method_mapping_to_proxy_include_base(const StringName &p_name) const;
 
