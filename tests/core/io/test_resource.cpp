@@ -606,9 +606,9 @@ public:
 		if (child.is_null()) {
 			return 0;
 		}
-		List<Connection> connections;
-		child->get_signal_connection_list(CoreStringName(changed), &connections);
-		return connections.size();
+		List<Connection> changed_connections;
+		child->get_signal_connection_list(CoreStringName(changed), &changed_connections);
+		return changed_connections.size();
 	}
 };
 
