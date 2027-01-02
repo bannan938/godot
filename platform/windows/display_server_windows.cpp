@@ -1988,6 +1988,7 @@ DisplayServerEnums::WindowID DisplayServerWindows::create_sub_window(DisplayServ
 			bb.hRgnBlur = hRgn;
 			bb.fEnable = TRUE;
 			DwmEnableBlurBehindWindow(wd.hWnd, &bb);
+			DeleteObject(hRgn);
 		}
 
 		wd.layered_window = true;
@@ -3023,6 +3024,7 @@ void DisplayServerWindows::window_set_flag(DisplayServerEnums::WindowFlags p_fla
 					bb.hRgnBlur = hRgn;
 					bb.fEnable = TRUE;
 					DwmEnableBlurBehindWindow(wd.hWnd, &bb);
+					DeleteObject(hRgn);
 				}
 				wd.layered_window = true;
 			} else {
@@ -3036,6 +3038,7 @@ void DisplayServerWindows::window_set_flag(DisplayServerEnums::WindowFlags p_fla
 					bb.hRgnBlur = hRgn;
 					bb.fEnable = FALSE;
 					DwmEnableBlurBehindWindow(wd.hWnd, &bb);
+					DeleteObject(hRgn);
 				}
 			}
 		} break;
