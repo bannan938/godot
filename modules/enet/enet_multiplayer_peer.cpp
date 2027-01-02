@@ -304,6 +304,10 @@ void ENetMultiplayerPeer::close() {
 	}
 
 	active_mode = MODE_NONE;
+	for (Packet &E : incoming_packets) {
+		E.packet->referenceCount--;
+		_destroy_unused(E.packet);
+	}
 	incoming_packets.clear();
 	peers.clear();
 	hosts.clear();
@@ -382,12 +386,14 @@ Error ENetMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer_size
 			_destroy_unused(packet);
 		} else {
 			peers[target_peer]->send(channel, packet);
+			_destroy_unused(packet);
 		}
 		ERR_FAIL_COND_V(!hosts.has(0), ERR_BUG);
 		hosts[0]->flush();
 
 	} else if (active_mode == MODE_CLIENT) {
 		peers[1]->send(channel, packet); // Send to server for broadcast.
+		_destroy_unused(packet);
 		ERR_FAIL_COND_V(!hosts.has(0), ERR_BUG);
 		hosts[0]->flush();
 
@@ -405,6 +411,7 @@ Error ENetMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer_size
 			_destroy_unused(packet);
 		} else {
 			peers[target_peer]->send(channel, packet);
+			_destroy_unused(packet);
 			ERR_FAIL_COND_V(!hosts.has(target_peer), ERR_BUG);
 			hosts[target_peer]->flush();
 		}
