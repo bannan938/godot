@@ -1520,10 +1520,12 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		create_info_next = &ray_query_features;
 	}
 
+	// Shared by FSR 4 and raytracing below, as a structure may be in the chain only once.
+	VkPhysicalDeviceDescriptorIndexingFeatures descriptor_indexing_features = {};
+
 #ifdef FSR4_ENABLED
 	// Enable what the FSR 4 library can use, as far as the device supports it.
 	VkPhysicalDeviceVariablePointersFeatures variable_pointers_features = {};
-	VkPhysicalDeviceDescriptorIndexingFeatures descriptor_indexing_features = {};
 	VkPhysicalDeviceShaderSubgroupExtendedTypesFeatures subgroup_extended_types_features = {};
 	VkPhysicalDeviceSubgroupSizeControlFeatures subgroup_size_control_features = {};
 	VkPhysicalDeviceShaderIntegerDotProductFeatures integer_dot_product_features = {};
@@ -1604,6 +1606,29 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		create_info_next = next_features;
 	}
 #endif
+
+	if (ray_query_support && physical_device_properties.apiVersion >= VK_API_VERSION_1_2) {
+		// The raytracing shaders pick the alpha texture of a surface with a non-uniform index.
+		if (descriptor_indexing_features.sType == 0) {
+			// Not enabled for FSR 4 above. Enable only this one feature.
+			VkPhysicalDeviceDescriptorIndexingFeatures supported_indexing_features = {};
+			supported_indexing_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+			VkPhysicalDeviceFeatures2 supported_features = {};
+			supported_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+			supported_features.pNext = &supported_indexing_features;
+			context_driver->functions_get().GetPhysicalDeviceFeatures2(physical_device, &supported_features);
+
+			if (supported_indexing_features.shaderSampledImageArrayNonUniformIndexing) {
+				descriptor_indexing_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+				descriptor_indexing_features.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+				descriptor_indexing_features.pNext = create_info_next;
+				create_info_next = &descriptor_indexing_features;
+			}
+		}
+		if (!descriptor_indexing_features.shaderSampledImageArrayNonUniformIndexing) {
+			WARN_PRINT("The GPU does not support non-uniform indexing of texture arrays. Surfaces with alpha scissor may occlude wrongly in raytracing.");
+		}
+	}
 
 	VkPhysicalDeviceVulkan11Features vulkan_1_1_features = {};
 	VkPhysicalDevice16BitStorageFeaturesKHR storage_features = {};
