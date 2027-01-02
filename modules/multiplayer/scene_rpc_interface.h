@@ -96,6 +96,7 @@ protected:
 	Node *_process_get_node(int p_from, const uint8_t *p_packet, uint32_t p_node_target, int p_packet_len);
 
 	void _parse_rpc_config(const Variant &p_config, bool p_for_node, RPCConfigCache &r_cache);
+	void _remove_node_config(ObjectID p_oid);
 	const RPCConfigCache &_get_node_config(const Node *p_node);
 
 public:
