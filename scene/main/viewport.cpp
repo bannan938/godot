@@ -5741,6 +5741,11 @@ Viewport::~Viewport() {
 	if (world_2d.is_valid()) {
 		world_2d->remove_viewport(this);
 	}
+	// Give back the references of the last size. Nothing else frees the fonts and textures that were made for this scale.
+	if (TextServerManager::get_singleton() && TS.is_valid()) {
+		TS->unreference_oversampling_level(font_oversampling);
+	}
+	DPITexture::unreference_scaling_level(font_oversampling);
 	ERR_FAIL_NULL(RenderingServer::get_singleton());
 	RenderingServer::get_singleton()->free_rid(viewport);
 }
