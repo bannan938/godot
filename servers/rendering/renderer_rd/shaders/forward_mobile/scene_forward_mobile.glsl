@@ -2067,7 +2067,22 @@ void main() {
 
 				half shadow = half(1.0);
 
-				if (directional_lights.data[i].shadow_opacity > 0.001) {
+				bool sample_shadow = directional_lights.data[i].shadow_opacity > 0.001;
+
+				// Beyond the shadow distance, the fade below removes the shadow. Only a shadowmask is still visible there.
+#ifdef USE_LIGHTMAP
+				sample_shadow = sample_shadow && (vertex.z > directional_lights.data[i].fade_to || shadowmask_mode != LIGHTMAP_SHADOWMASK_MODE_NONE);
+#else
+			sample_shadow = sample_shadow && vertex.z > directional_lights.data[i].fade_to;
+#endif
+
+#if defined(SHADOW_UNUSED_WHEN_FACING_AWAY) && !defined(USE_VERTEX_LIGHTING)
+				// Must match the calculation of NdotL in `light_compute()`.
+				float facing_size_A = sc_use_light_soft_shadows() ? directional_lights.data[i].size : 0.0;
+				sample_shadow = sample_shadow && saturateHalf(facing_size_A) + dot(normal, hvec3(directional_lights.data[i].direction)) > half(0.0);
+#endif
+
+				if (sample_shadow) {
 					float depth_z = -vertex.z;
 
 					vec4 pssm_coord;
@@ -2150,10 +2165,13 @@ void main() {
 							blur_factor2 = 1.0;
 						}
 
-						pssm_coord /= pssm_coord.w;
+						// The next split only contributes inside of the blend zone.
+						if (pssm_blend > half(0.0)) {
+							pssm_coord /= pssm_coord.w;
 
-						half shadow2 = half(sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor2 + (1.0 - blur_factor2) * blend_split_weight), pssm_coord, scene_data.taa_frame_count));
-						shadow = mix(shadow, shadow2, pssm_blend);
+							half shadow2 = half(sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor2 + (1.0 - blur_factor2) * blend_split_weight), pssm_coord, scene_data.taa_frame_count));
+							shadow = mix(shadow, shadow2, pssm_blend);
+						}
 					}
 
 #ifdef USE_LIGHTMAP
