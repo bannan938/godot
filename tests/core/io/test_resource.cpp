@@ -1102,6 +1102,48 @@ TEST_CASE("[Resource] Threaded loads in a cycle that goes through a load that ig
 	CHECK_MESSAGE(right_order_seen, "The load that ignores the cache should have run on the thread with the lower index once.");
 }
 
+TEST_CASE("[Resource] Loading resources that depend on each other with the cache ignored") {
+	if (!ClassDB::class_exists("ChangedConnectionTestResource")) {
+		GDREGISTER_CLASS(ChangedConnectionTestResource);
+	}
+	const char *extensions[2] = { "tres", "res" };
+	for (int i = 0; i < 2; i++) {
+		const String path_a = TestUtils::get_temp_path(vformat("ignore_deep_cycle_a.%s", extensions[i]));
+		const String path_b = TestUtils::get_temp_path(vformat("ignore_deep_cycle_b.%s", extensions[i]));
+		const String path_c = TestUtils::get_temp_path(vformat("ignore_deep_cycle_c.%s", extensions[i]));
+		{
+			Ref<ChangedConnectionTestResource> a = memnew(ChangedConnectionTestResource);
+			Ref<ChangedConnectionTestResource> b = memnew(ChangedConnectionTestResource);
+			Ref<ChangedConnectionTestResource> c = memnew(ChangedConnectionTestResource);
+			a->set_path(path_a);
+			b->set_path(path_b);
+			a->set_child(b);
+			b->set_child(a);
+			ResourceSaver::save(a, path_a);
+			ResourceSaver::save(b, path_b);
+			// Not part of the cycle: "c" only refers to a resource without dependencies.
+			b->set_child(Ref<Resource>());
+			ResourceSaver::save(b, path_b + ".plain." + extensions[i]);
+			b->set_path(path_b + ".plain." + extensions[i]);
+			c->set_child(b);
+			ResourceSaver::save(c, path_c);
+			a->set_child(Ref<Resource>());
+		}
+
+		Error error = OK;
+		Ref<ChangedConnectionTestResource> plain = ResourceLoader::load(path_c, "", ResourceFormatLoader::CACHE_MODE_IGNORE_DEEP, &error);
+		CHECK_MESSAGE(plain.is_valid(), "A resource without a cycle should load with the cache ignored.");
+		CHECK_MESSAGE((plain.is_valid() && plain->get_child().is_valid()), "Its dependency should load as well.");
+
+		// This used to load the two files in turn until the stack was used up.
+		ERR_PRINT_OFF;
+		Ref<Resource> cyclic = ResourceLoader::load(path_a, "", ResourceFormatLoader::CACHE_MODE_IGNORE_DEEP, &error);
+		ERR_PRINT_ON;
+		CHECK_MESSAGE(cyclic.is_null(), "A resource that depends on itself should fail to load with the cache ignored, as with the other cache modes.");
+		CHECK_MESSAGE(error != OK, "The load should report an error.");
+	}
+}
+
 TEST_CASE("[Resource] Breaking circular references on save") {
 	Ref<Resource> resource_a = memnew(Resource);
 	resource_a->set_name("A");
