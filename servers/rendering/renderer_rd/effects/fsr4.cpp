@@ -70,6 +70,7 @@ struct FSR4Context {
 	// The library requires these to stay valid as long as the context exists.
 	ffxCreateContextDescUpscale upscale_desc = {};
 	ffxCreateContextDescUpscaleVersion version_desc = {};
+	ffxOverrideVersion override_desc = {}; // Only part of the chain when an older version was asked for.
 	ffxCreateBackendVKDesc backend_desc = {};
 #ifdef D3D12_ENABLED
 	ffxCreateBackendDX12Desc backend_desc_d3d12 = {};
@@ -131,6 +132,59 @@ String FSR4Effect::get_library_path(bool p_d3d12) {
 	return OS::get_singleton()->get_executable_path().get_base_dir().path_join(file);
 }
 
+bool FSR4Effect::_create_context_with_older_version(FSR4Context *p_context) {
+	// The backend description is the last one of the chain, and starts with the device.
+	ffxApiHeader *backend_desc = p_context->version_desc.header.pNext;
+
+	ffxQueryDescGetVersions versions_desc = {};
+	versions_desc.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+	versions_desc.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+	versions_desc.device = &p_context->backend_desc.deviceContext;
+#ifdef D3D12_ENABLED
+	if (_is_d3d12()) {
+		versions_desc.device = p_context->backend_desc_d3d12.device;
+	}
+#endif
+	uint64_t version_count = 0;
+	versions_desc.outputCount = &version_count;
+	if (functions->query(nullptr, &versions_desc.header) != FFX_API_RETURN_OK || version_count == 0) {
+		return false;
+	}
+
+	// The ids and names have to come from the same query, as their order may differ between queries.
+	LocalVector<uint64_t> version_ids;
+	LocalVector<const char *> version_names;
+	version_ids.resize(version_count);
+	version_names.resize(version_count);
+	versions_desc.versionIds = version_ids.ptr();
+	versions_desc.versionNames = version_names.ptr();
+	if (functions->query(nullptr, &versions_desc.header) != FFX_API_RETURN_OK) {
+		return false;
+	}
+
+	if (version_names[0] != nullptr && String(version_names[0]).begins_with("3.")) {
+		// The newest version comes first. It is the one that the library chose, and that failed.
+		return false;
+	}
+
+	backend_desc->pNext = &p_context->override_desc.header;
+	for (uint64_t i = 0; i < version_count; i++) {
+		if (version_names[i] == nullptr || !String(version_names[i]).begins_with("3.")) {
+			continue;
+		}
+		p_context->override_desc.versionId = version_ids[i];
+		p_context->context = nullptr;
+		if (functions->create_context(&p_context->context, &p_context->upscale_desc.header, nullptr) == FFX_API_RETURN_OK) {
+			// Contexts are created again when the size changes, so don't try the failing version each time.
+			version_override = true;
+			version_override_id = version_ids[i];
+			return true;
+		}
+	}
+	backend_desc->pNext = nullptr;
+	return false;
+}
+
 FSR4Context *FSR4Effect::create_context(Size2i p_max_internal_size, Size2i p_target_size, bool p_dynamic_resolution) {
 	ERR_FAIL_COND_V(!is_available(), nullptr);
 
@@ -166,11 +220,18 @@ FSR4Context *FSR4Effect::create_context(Size2i p_max_internal_size, Size2i p_tar
 	context->upscale_desc.maxUpscaleSize.width = p_target_size.width;
 	context->upscale_desc.maxUpscaleSize.height = p_target_size.height;
 
+	context->override_desc.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
+	if (version_override) {
+		context->override_desc.versionId = version_override_id;
+		context->version_desc.header.pNext->pNext = &context->override_desc.header;
+	}
+
 	const ffxReturnCode_t result = functions->create_context(&context->context, &context->upscale_desc.header, nullptr);
-	if (result != FFX_API_RETURN_OK) {
+	const bool use_older_version = result != FFX_API_RETURN_OK && !version_override && _create_context_with_older_version(context);
+	if (result != FFX_API_RETURN_OK && !use_older_version) {
 		memdelete(context);
 		available = false; // Don't try again every frame.
-		ERR_FAIL_V_MSG(nullptr, vformat("Couldn't create the FSR 4 context (error %d). Falling back to FSR 2 scaling.", result));
+		ERR_FAIL_V_MSG(nullptr, vformat("Couldn't create the FSR context (error %d). Falling back to FSR 2 scaling.", result));
 	}
 
 	ffxQueryGetProviderVersion version = {};
@@ -179,6 +240,9 @@ FSR4Context *FSR4Effect::create_context(Size2i p_max_internal_size, Size2i p_tar
 		context->version = version.versionName;
 		context->needs_reactive_mask = context->version.begins_with("3.");
 		print_verbose(vformat("FSR: Upscaling with version %s, from at most %dx%d to %dx%d.", version.versionName, p_max_internal_size.width, p_max_internal_size.height, p_target_size.width, p_target_size.height));
+	}
+	if (use_older_version) {
+		WARN_PRINT(vformat("Couldn't create the FSR 4 context (error %d). Using FSR %s instead.", result, context->version));
 	}
 
 	return context;
