@@ -498,6 +498,7 @@ private:
 	};
 	InstanceBinding *_instance_bindings = nullptr;
 	uint32_t _instance_binding_count = 0;
+	bool _was_connected = false; // At either end of a connection. Not a bit field, as other threads may set it.
 
 	Object(bool p_reference);
 
