@@ -6527,6 +6527,8 @@ Error RenderingDeviceDriverD3D12::_check_capabilities() {
 		print_verbose("- Relaxed casting not supported");
 	}
 
+	print_verbose(String("- D3D12 barriers used: ") + (barrier_capabilities.enhanced_barriers_supported ? "enhanced" : "legacy"));
+
 	print_verbose(String("- D3D12 16-bit ops supported: ") + (shader_capabilities.native_16bit_ops ? "yes" : "no"));
 
 	if (misc_features_support.depth_bounds_supported) {
