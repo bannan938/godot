@@ -69,6 +69,24 @@ SkinReference::~SkinReference() {
 
 ///////////////////////////////////////
 
+// Splits "bones/<index>/<property>". Scenes set several of these for each bone when they are instantiated,
+// so this makes a single string where `get_slicec()` would make one for each part.
+static bool _parse_bone_path(const String &p_path, uint32_t &r_bone, String &r_property) {
+	if (!p_path.begins_with("bones/")) {
+		return false;
+	}
+	const int index_from = 6;
+	const int index_to = p_path.find_char('/', index_from);
+	if (index_to == -1) {
+		r_bone = String::to_int(p_path.ptr() + index_from);
+		return true;
+	}
+	r_bone = String::to_int(p_path.ptr() + index_from, index_to - index_from);
+	const int property_to = p_path.find_char('/', index_to + 1);
+	r_property = p_path.substr(index_to + 1, property_to == -1 ? -1 : property_to - index_to - 1);
+	return true;
+}
+
 bool Skeleton3D::_set(const StringName &p_path, const Variant &p_value) {
 #if !defined(DISABLE_DEPRECATED) && !defined(PHYSICS_3D_DISABLED)
 	if (p_path == SNAME("animate_physical_bones")) {
@@ -78,12 +96,11 @@ bool Skeleton3D::_set(const StringName &p_path, const Variant &p_value) {
 #endif // _DISABLE_DEPRECATED && PHYSICS_3D_DISABLED
 	String path = p_path;
 
-	if (!path.begins_with("bones/")) {
+	uint32_t which = 0;
+	String what;
+	if (!_parse_bone_path(path, which, what)) {
 		return false;
 	}
-
-	uint32_t which = path.get_slicec('/', 1).to_int();
-	String what = path.get_slicec('/', 2);
 
 	if (which == bones.size() && what == "name") {
 		add_bone(p_value);
@@ -152,12 +169,11 @@ bool Skeleton3D::_get(const StringName &p_path, Variant &r_ret) const {
 #endif // _DISABLE_DEPRECATED && PHYSICS_3D_DISABLED
 	String path = p_path;
 
-	if (!path.begins_with("bones/")) {
+	uint32_t which = 0;
+	String what;
+	if (!_parse_bone_path(path, which, what)) {
 		return false;
 	}
-
-	uint32_t which = path.get_slicec('/', 1).to_int();
-	String what = path.get_slicec('/', 2);
 
 	ERR_FAIL_UNSIGNED_INDEX_V(which, bones.size(), false);
 
