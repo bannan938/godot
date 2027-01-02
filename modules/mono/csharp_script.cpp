@@ -1118,6 +1118,38 @@ void CSharpLanguage::release_binding_gchandle_thread_safe(GCHandleIntPtr p_gchan
 	}
 }
 
+void CSharpLanguage::reset_binding_thread_safe(CSharpScriptBinding &r_script_binding) {
+	// Another thread may be in `_instance_binding_reference_callback()`, which reads both fields under this mutex.
+	MutexLock lock(get_singleton()->script_gchandle_release_mutex);
+	r_script_binding.gchandle.release();
+	r_script_binding.inited = false;
+}
+
+void CSharpLanguage::tie_binding_to_managed_thread_safe(CSharpScriptBinding &r_script_binding, Object *p_object, GCHandleIntPtr p_strong_gchandle) {
+	// Tie managed to unmanaged
+	RefCounted *rc = Object::cast_to<RefCounted>(p_object);
+
+	if (rc) {
+		// Unsafe refcount increment. The managed instance also counts as a reference.
+		// This way if the unmanaged world has no references to our owner
+		// but the managed instance is alive, the refcount will be 1 instead of 0.
+		// See: godot_icall_RefCounted_Dtor(MonoObject *p_obj, Object *p_ptr)
+
+		rc->reference();
+		CSharpLanguage::get_singleton()->post_unsafe_reference(rc);
+	}
+
+	// Another thread may be in `_instance_binding_reference_callback()`, which reads these fields under this mutex.
+	// The binding only counts as set up once the managed instance holds its reference. Otherwise that thread
+	// could swap the strong handle for a weak one while nothing else keeps the managed instance alive.
+	// The mutex is not held during `reference()`: that takes the instance binding mutex of the object,
+	// which the other thread holds while it waits for this one.
+	MutexLock lock(get_singleton()->script_gchandle_release_mutex);
+	r_script_binding.gchandle = MonoGCHandleData(p_strong_gchandle, gdmono::GCHandleType::STRONG_HANDLE);
+	r_script_binding.owner = p_object;
+	r_script_binding.inited = true;
+}
+
 CSharpLanguage::CSharpLanguage() {
 	ERR_FAIL_COND_MSG(singleton, "C# singleton already exists.");
 	singleton = this;
@@ -1166,23 +1198,8 @@ bool CSharpLanguage::setup_csharp_script_binding(CSharpScriptBinding &r_script_b
 
 	ERR_FAIL_NULL_V(strong_gchandle.value, false);
 
-	r_script_binding.inited = true;
 	r_script_binding.type_name = type_name;
-	r_script_binding.gchandle = MonoGCHandleData(strong_gchandle, gdmono::GCHandleType::STRONG_HANDLE);
-	r_script_binding.owner = p_object;
-
-	// Tie managed to unmanaged
-	RefCounted *rc = Object::cast_to<RefCounted>(p_object);
-
-	if (rc) {
-		// Unsafe refcount increment. The managed instance also counts as a reference.
-		// This way if the unmanaged world has no references to our owner
-		// but the managed instance is alive, the refcount will be 1 instead of 0.
-		// See: godot_icall_RefCounted_Dtor(MonoObject *p_obj, Object *p_ptr)
-
-		rc->reference();
-		CSharpLanguage::get_singleton()->post_unsafe_reference(rc);
-	}
+	tie_binding_to_managed_thread_safe(r_script_binding, p_object, strong_gchandle);
 
 	return true;
 }
@@ -1202,6 +1219,8 @@ void *CSharpLanguage::_instance_binding_create_callback(void *, void *p_instance
 	}
 
 	CSharpScriptBinding script_binding;
+	// The reference callback can be called before the binding is set up, and needs the owner then.
+	script_binding.owner = (Object *)p_instance;
 
 	return (void *)csharp_lang->insert_script_binding((Object *)p_instance, script_binding);
 }
