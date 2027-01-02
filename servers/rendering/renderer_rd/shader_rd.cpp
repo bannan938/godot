@@ -268,6 +268,8 @@ void ShaderRD::_initialize_version(Version *p_version) {
 	p_version->variant_data.resize(variant_defines.size());
 	p_version->group_compilation_tasks.resize_initialized(group_enabled.size());
 	p_version->group_loaded_from_cache.resize_initialized(group_enabled.size());
+	p_version->group_started.clear();
+	p_version->group_started.resize_initialized(group_enabled.size());
 	p_version->group_variants_left.resize_initialized(group_enabled.size());
 }
 
@@ -768,6 +770,12 @@ void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
 		return;
 	}
 
+	if (p_version->group_started[p_group]) {
+		// A thread that set up the version saw the group enabled and started it before enable_group() got to this version.
+		return;
+	}
+	p_version->group_started.write[p_group] = true;
+
 	p_version->dirty = false;
 
 #if ENABLE_SHADER_CACHE
@@ -996,7 +1004,11 @@ void ShaderRD::enable_group(int p_group) {
 	for (const RID &version_rid : version_owner.get_owned_list()) {
 		Version *version = version_owner.get_or_null(version_rid);
 		version->mutex->lock();
-		_compile_version_start(version, p_group);
+		// A version that is not initialized yet, or whose code changed, starts all its enabled groups when it is set up. The group was
+		// enabled above, before the mutex of the version was taken, so that setup will see it.
+		if (!version->initialize_needed && !version->dirty) {
+			_compile_version_start(version, p_group);
+		}
 		version->mutex->unlock();
 	}
 }
