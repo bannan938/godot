@@ -385,6 +385,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 
 		ThreadLoadStatus status;
 		LocalVector<int> chain;
+		bool yielders_woken = false;
 
 		do {
 			chain.clear();
@@ -470,6 +471,13 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 						load_task.load_thread_id = Thread::get_caller_id();
 						thread_waiting_on.erase(thread_index);
 						wait = false;
+					} else if (!yielders_woken) {
+						// The thread that has to break the cycle may have yielded before the cycle was closed.
+						// Nothing else would wake it, so make the yielding threads look again, once per wait.
+						for (int tid : yielders) {
+							WorkerThreadPool::get_singleton()->notify_yield_over(tid);
+						}
+						yielders_woken = true;
 					}
 				}
 			} else {
