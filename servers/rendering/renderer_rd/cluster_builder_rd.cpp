@@ -475,7 +475,19 @@ void ClusterBuilderRD::bake_cluster() {
 	RD::get_singleton()->draw_command_begin_label("Bake Light Cluster");
 
 	// Clear the tile bitmasks, the Z bin ranges and bitmasks are fully overwritten below.
-	RD::get_singleton()->buffer_clear(cluster_buffer, 0, z_bin_offset * sizeof(uint32_t));
+	// The bitmasks of a type without elements are never read, as its Z bins are empty.
+	uint32_t first_type = ELEMENT_TYPE_MAX;
+	uint32_t last_type = 0;
+	for (uint32_t i = 0; i < ELEMENT_TYPE_MAX; i++) {
+		if (cluster_count_by_type[i] > 0) {
+			first_type = MIN(first_type, i);
+			last_type = i;
+		}
+	}
+	if (first_type < ELEMENT_TYPE_MAX) {
+		const uint32_t bitmasks_per_type_size = bitmasks_per_type_count * sizeof(uint32_t);
+		RD::get_singleton()->buffer_clear(cluster_buffer, first_type * bitmasks_per_type_size, (last_type - first_type + 1) * bitmasks_per_type_size);
+	}
 
 	RENDER_TIMESTAMP("Build 3D Cluster Z Bins");
 
