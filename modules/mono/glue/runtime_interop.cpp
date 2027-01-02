@@ -128,10 +128,7 @@ GCHandleIntPtr godotsharp_internal_object_get_associated_gchandle(Object *p_ptr)
 
 	if (data) {
 		CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)data)->get();
-		if (script_binding.inited) {
-			MonoGCHandleData &gchandle = script_binding.gchandle;
-			return !gchandle.is_released() ? gchandle.get_intptr() : GCHandleIntPtr{ nullptr };
-		}
+		return CSharpLanguage::get_binding_gchandle_thread_safe(script_binding);
 	}
 
 	return { nullptr };
@@ -194,28 +191,30 @@ void godotsharp_internal_refcounted_disposed(Object *p_ptr, GCHandleIntPtr p_gch
 		}
 	}
 
+	// Release the handle of this managed instance first, while its reference still keeps the object alive.
+	// Once that reference is given up, another thread may delete the object at any time.
+	if (p_gchandle_to_free.value) {
+		void *data = CSharpLanguage::get_existing_instance_binding(rc);
+
+		if (data) {
+			CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)data)->get();
+			if (p_is_finalizer) {
+				// There is nothing to free if the handle already belongs to a newer managed instance.
+				CSharpLanguage::release_binding_gchandle_thread_safe(p_gchandle_to_free, script_binding);
+			} else {
+				// The managed instance is still alive, so the handle of the binding is its handle, even if
+				// another thread has swapped it for a new one in the meantime.
+				// See: CSharpLanguage::_instance_binding_reference_callback(void *p_token, void *p_binding, GDExtensionBool p_reference)
+				CSharpLanguage::reset_binding_thread_safe(script_binding);
+			}
+		}
+	}
+
 	// Unsafe refcount decrement. The managed instance also counts as a reference.
 	// See: CSharpLanguage::alloc_instance_binding_data(Object *p_object)
 	CSharpLanguage::get_singleton()->pre_unsafe_unreference(rc);
 	if (rc->unreference()) {
 		memdelete(rc);
-	} else {
-		void *data = CSharpLanguage::get_existing_instance_binding(rc);
-
-		if (data) {
-			CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)data)->get();
-			if (script_binding.inited) {
-				// There is nothing to free if the handle already belongs to a newer managed instance.
-				if (p_gchandle_to_free.value && !script_binding.gchandle.is_released()) {
-					if (rc->get_reference_count() == 1 && script_binding.gchandle.is_weak()) {
-						// The GCHandle is just swapped, so get the swapped handle to release
-						// See: CSharpLanguage::_instance_binding_reference_callback(void *p_token, void *p_binding, GDExtensionBool p_reference)
-						p_gchandle_to_free = script_binding.gchandle.get_intptr();
-					}
-					CSharpLanguage::release_binding_gchandle_thread_safe(p_gchandle_to_free, script_binding);
-				}
-			}
-		}
 	}
 }
 
