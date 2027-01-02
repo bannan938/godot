@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "tests/test_macros.h"
+#include "tests/test_tools.h"
 
 TEST_FORCE_LINK(test_worker_thread_pool)
 
@@ -395,6 +396,40 @@ TEST_CASE("[WorkerThreadPool] Help with a group while all pool threads wait for 
 	for (WorkerThreadPool::TaskID task_id : task_ids) {
 		WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id);
 	}
+}
+
+// Returns whether the pool still knows the task. Asking for a freed task prints an error.
+static bool task_exists(WorkerThreadPool::TaskID p_task_id) {
+	ErrorDetector error_detector;
+	ERR_PRINT_OFF;
+	WorkerThreadPool::get_singleton()->is_task_completed(p_task_id);
+	ERR_PRINT_ON;
+	return !error_detector.has_error;
+}
+
+TEST_CASE("[WorkerThreadPool] Released tasks are freed without waiting for them") {
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+
+	// Released after it has completed.
+	WorkerThreadPool::TaskID completed_task_id = pool->add_native_task(static_noop_task, nullptr, true);
+	while (!pool->is_task_completed(completed_task_id)) {
+		OS::get_singleton()->delay_usec(100);
+	}
+	pool->release_task(completed_task_id);
+	CHECK_FALSE(task_exists(completed_task_id));
+
+	// Released while it runs.
+	exit.clear();
+	WorkerThreadPool::TaskID running_task_id = pool->add_native_task(static_busy_task, nullptr, true);
+	pool->release_task(running_task_id);
+	CHECK(task_exists(running_task_id));
+	exit.set();
+	bool freed = false;
+	for (int i = 0; i < 100000 && !freed; i++) {
+		OS::get_singleton()->delay_usec(100);
+		freed = !task_exists(running_task_id);
+	}
+	CHECK_MESSAGE(freed, "A released task should be freed when it completes.");
 }
 
 } // namespace TestWorkerThreadPool

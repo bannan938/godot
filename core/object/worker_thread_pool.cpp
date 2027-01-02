@@ -160,6 +160,11 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 				threads[i].signaled = true;
 			}
 		}
+		if (p_task->released && p_task->waiting_pool == 0 && p_task->waiting_user == 0) {
+			// Nobody waits for this task or will do so later. Otherwise, the last awaiter frees it.
+			tasks.erase(p_task->self);
+			task_allocator.free(p_task);
+		}
 	}
 
 #ifdef THREADS_ENABLED
@@ -466,6 +471,21 @@ Error WorkerThreadPool::wait_for_task_completion(TaskID p_task_id) {
 
 	task_mutex.unlock();
 	return OK;
+}
+
+void WorkerThreadPool::release_task(TaskID p_task_id) {
+	MutexLock lock(task_mutex);
+	Task **taskp = tasks.getptr(p_task_id);
+	ERR_FAIL_NULL_MSG(taskp, "Invalid Task ID");
+	Task *task = *taskp;
+
+	if (task->completed && task->waiting_pool == 0 && task->waiting_user == 0) {
+		tasks.erase(p_task_id);
+		task_allocator.free(task);
+	} else {
+		// Freed when it completes, or by its last awaiter.
+		task->released = true;
+	}
 }
 
 void WorkerThreadPool::_lock_unlockable_mutexes() {
