@@ -339,6 +339,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	String thread_waiting_on_backup;
 
 	bool wait = false;
+	bool wait_unregistered = false;
 	LoadToken *done_token = nullptr;
 	{
 		MutexLock thread_load_lock(thread_load_mutex);
@@ -357,7 +358,12 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				thread_waiting_on_backup = thread_waiting_on[thread_index];
 			}
 
-			thread_waiting_on[thread_index] = load_task.local_path;
+			// Other threads look up the path to see what this thread waits for. An unregistered load
+			// can't be found that way; they would find the registered load of the same path instead.
+			wait_unregistered = load_task.load_token->task_if_unregistered == &load_task;
+			if (!wait_unregistered) {
+				thread_waiting_on[thread_index] = load_task.local_path;
+			}
 			wait = true;
 		} else {
 			load_task.started_load = true;
@@ -461,7 +467,11 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 						}
 					}
 
-					if (lowest_waiting == thread_index) {
+					// A cycle that comes back to a thread waiting for an unregistered load is seen by no
+					// other thread, as this wait is not recorded. So this thread has to break it.
+					bool unseen_by_others = wait_unregistered && waiting_on_task->thread_index == thread_index;
+
+					if (lowest_waiting == thread_index || unseen_by_others) {
 						print_verbose(
 								vformat("CYCLE: Stealing on thread %d for resource '%s' originally on thread %d",
 										thread_index, load_task.local_path, waiting_on_task->thread_index));
@@ -1084,6 +1094,21 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 	ThreadLoadTask *load_task_ptr = nullptr;
 	if (p_load_token.task_if_unregistered) {
 		load_task_ptr = p_load_token.task_if_unregistered;
+
+		// An unregistered load that is still in progress is a threaded one, as any other has finished
+		// before its token is handed out. Wait for it like for a registered load that runs in the pool.
+		if (load_task_ptr->status == THREAD_LOAD_IN_PROGRESS && load_task_ptr->task_id != 0 && load_task_ptr->task_id != WorkerThreadPool::get_singleton()->get_caller_task_id()) {
+			p_thread_load_lock.temp_unlock();
+			p_load_token.reference();
+			_run_load_task(load_task_ptr);
+			p_thread_load_lock.temp_relock();
+			load_task_ptr->awaited = true;
+		}
+
+		if (cleaning_tasks) {
+			load_task_ptr->resource = Ref<Resource>();
+			load_task_ptr->error = FAILED;
+		}
 	} else {
 		if (!thread_load_tasks.has(p_load_token.local_path)) {
 			if (r_error) {
