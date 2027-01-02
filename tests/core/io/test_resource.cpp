@@ -834,6 +834,113 @@ TEST_CASE("[Resource] Two threads outside the WorkerThreadPool loading a resourc
 	ResourceLoader::remove_resource_format_loader(loader);
 }
 
+// A loader for three resources that depend on each other in a cycle. Each load waits at a gate first,
+// so that the test decides in which order the threads start to wait for each other.
+class CycleTestLoader : public ResourceFormatLoader {
+	GDSOFTCLASS(CycleTestLoader, ResourceFormatLoader);
+
+public:
+	String paths[3];
+	String dependencies[3];
+	int thread_indices[3] = { -1, -1, -1 };
+	SafeNumeric<uint32_t> load_counts[3];
+	SafeNumeric<uint32_t> entered;
+	Semaphore gates[3];
+
+	virtual Ref<Resource> load(const String &p_path, const String &p_original_path = "", Error *r_error = nullptr, bool p_use_sub_threads = false, float *r_progress = nullptr, CacheMode p_cache_mode = CACHE_MODE_REUSE) override {
+		if (r_error) {
+			*r_error = OK;
+		}
+		for (int i = 0; i < 3; i++) {
+			if (p_path == paths[i]) {
+				if (load_counts[i].postincrement() == 0) {
+					thread_indices[i] = WorkerThreadPool::get_singleton()->get_thread_index();
+					entered.increment();
+				}
+				gates[i].wait();
+				// The load that closes the cycle gets no resource here, which is fine.
+				ResourceLoader::load(dependencies[i]);
+				break;
+			}
+		}
+		return memnew(Resource);
+	}
+	virtual void get_recognized_extensions(List<String> *p_extensions) const override {
+		p_extensions->push_back("cycle_test");
+	}
+	virtual bool handles_type(const String &p_type) const override {
+		return p_type == "Resource";
+	}
+	virtual String get_resource_type(const String &p_path) const override {
+		return p_path.has_extension("cycle_test") ? "Resource" : "";
+	}
+};
+
+static bool cycle_test_wait_for_cache(const CycleTestLoader *p_loader, uint32_t p_msec) {
+	const uint64_t end = OS::get_singleton()->get_ticks_msec() + p_msec;
+	while (OS::get_singleton()->get_ticks_msec() < end) {
+		if (ResourceCache::has(p_loader->paths[0]) && ResourceCache::has(p_loader->paths[1]) && ResourceCache::has(p_loader->paths[2])) {
+			return true;
+		}
+		OS::get_singleton()->delay_usec(1000);
+	}
+	return false;
+}
+
+TEST_CASE("[Resource] Threaded loads of three resources that depend on each other in a cycle") {
+	if (WorkerThreadPool::get_singleton()->get_thread_count() < 3) {
+		return;
+	}
+	Ref<CycleTestLoader> loader = memnew(CycleTestLoader);
+	ResourceLoader::add_resource_format_loader(loader);
+	for (int i = 0; i < 3; i++) {
+		loader->paths[i] = vformat("res://cycle_%d.cycle_test", i);
+		CHECK(ResourceLoader::load_threaded_request(loader->paths[i]) == OK);
+	}
+	while (loader->entered.get() < 3) {
+		OS::get_singleton()->delay_usec(1000);
+	}
+
+	// Only the waiting thread with the lowest index breaks a cycle. Let that one start to wait
+	// when the cycle is not closed yet: "first" waits for "second", which waits for "third".
+	int first = 0;
+	for (int i = 1; i < 3; i++) {
+		if (loader->thread_indices[i] < loader->thread_indices[first]) {
+			first = i;
+		}
+	}
+	const int second = (first + 1) % 3;
+	const int third = (first + 2) % 3;
+	loader->dependencies[first] = loader->paths[second];
+	loader->dependencies[second] = loader->paths[third];
+	loader->dependencies[third] = loader->paths[first];
+
+	// The loads are run again by the thread that breaks the cycle, so the gates stay open.
+	loader->gates[second].post(100);
+	OS::get_singleton()->delay_usec(100000);
+	loader->gates[first].post(100);
+	OS::get_singleton()->delay_usec(100000);
+	// This one closes the cycle.
+	loader->gates[third].post(100);
+
+	const bool finished = cycle_test_wait_for_cache(loader.ptr(), 5000);
+	if (!finished) {
+		// The end of any other load wakes the waiting threads, so that the test can end.
+		Ref<Resource> other = memnew(Resource);
+		const String other_path = TestUtils::get_temp_path("cycle_other.tres");
+		ResourceSaver::save(other, other_path);
+		other = ResourceLoader::load(other_path);
+		REQUIRE(cycle_test_wait_for_cache(loader.ptr(), 5000));
+	}
+	OS::get_singleton()->delay_usec(100000);
+	for (int i = 0; i < 3; i++) {
+		CHECK(ResourceLoader::load_threaded_get(loader->paths[i]).is_valid());
+	}
+	CHECK_MESSAGE(finished, "The loads should finish without another load that wakes the threads.");
+
+	ResourceLoader::remove_resource_format_loader(loader);
+}
+
 TEST_CASE("[Resource] Breaking circular references on save") {
 	Ref<Resource> resource_a = memnew(Resource);
 	resource_a->set_name("A");
