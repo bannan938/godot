@@ -4987,8 +4987,6 @@ RID RenderingDevice::uniform_set_create(const VectorView<RD::Uniform> &p_uniform
 }
 
 bool RenderingDevice::uniform_set_is_valid(RID p_uniform_set) {
-	_THREAD_SAFE_METHOD_
-
 	return uniform_set_owner.owns(p_uniform_set);
 }
 
