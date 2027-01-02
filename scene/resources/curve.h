@@ -31,7 +31,9 @@
 #pragma once
 
 #include "core/io/resource.h"
+#include "core/os/mutex.h"
 #include "core/templates/rb_map.h"
+#include "core/templates/safe_refcount.h"
 #include "scene/property_list_helper.h"
 
 // y(x) curve
@@ -166,7 +168,8 @@ private:
 	void _set_point_position(int p_index, const Vector2 &p_position);
 
 	LocalVector<Point> _points;
-	mutable bool _baked_cache_dirty = false;
+	mutable Mutex _bake_mutex;
+	mutable SafeFlag _baked_cache_dirty;
 	mutable Vector<real_t> _baked_cache;
 	int _bake_resolution = 100;
 	real_t _min_value = 0.0;

@@ -455,7 +455,7 @@ bool Curve::_filter_property(const String &p_name, int p_index) const {
 }
 
 void Curve::mark_dirty() {
-	_baked_cache_dirty = true;
+	_baked_cache_dirty.set();
 	emit_changed();
 }
 
@@ -522,6 +522,7 @@ void Curve::set_data(const Array p_input) {
 }
 
 void Curve::bake() {
+	MutexLock lock(_bake_mutex);
 	_bake();
 }
 
@@ -541,23 +542,26 @@ void Curve::_bake() const {
 		_baked_cache.write[_baked_cache.size() - 1] = _points[_points.size() - 1].position.y;
 	}
 
-	_baked_cache_dirty = false;
+	_baked_cache_dirty.clear();
 }
 
 void Curve::set_bake_resolution(int p_resolution) {
 	ERR_FAIL_COND(p_resolution < 1);
 	ERR_FAIL_COND(p_resolution > 1000);
 	_bake_resolution = p_resolution;
-	_baked_cache_dirty = true;
+	_baked_cache_dirty.set();
 }
 
 real_t Curve::sample_baked(real_t p_offset) const {
 	// Make sure that p_offset is finite.
 	ERR_FAIL_COND_V_MSG(!Math::is_finite(p_offset), 0, "Offset is non-finite");
 
-	if (_baked_cache_dirty) {
-		// Last-second bake if not done already.
-		_bake();
+	if (_baked_cache_dirty.is_set()) {
+		// Last-second bake if not done already. Resources that load at the same time can share a curve.
+		MutexLock lock(_bake_mutex);
+		if (_baked_cache_dirty.is_set()) {
+			_bake();
+		}
 	}
 
 	// Special cases if the cache is too small.
