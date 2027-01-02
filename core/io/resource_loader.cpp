@@ -254,8 +254,8 @@ void ResourceLoader::LoadToken::clear() {
 			local_path.clear(); // Mark as already cleared.
 			if (task_to_await || task_to_release) {
 				for (KeyValue<String, ResourceLoader::ThreadLoadTask> &E : thread_load_tasks) {
-					// A load that only borrowed the task never waits for it or releases it.
-					if (!E.value.task_borrowed && (E.value.task_id == task_to_await || E.value.task_id == task_to_release)) {
+					// A load that only borrowed the task never waits for it or releases it. A load without a task has the ID 0.
+					if (E.value.task_id && !E.value.task_borrowed && (E.value.task_id == task_to_await || E.value.task_id == task_to_release)) {
 						task_to_await = 0;
 						task_to_release = 0;
 						break; // Same task is reused by nested loads, do not wait for completion here.
