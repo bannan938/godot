@@ -106,6 +106,12 @@ struct ObjectSignalLock {
 	}
 };
 
+// Taken by the destructor of an object with connections. It keeps the objects at the other end from being
+// destroyed on another thread in the meantime, e.g. by the garbage collector of C#.
+// Lock it before the mutexes of the objects, and never destroy a callable while holding it, as the callable
+// may hold the last reference to another object.
+static Mutex connected_object_destruction_mutex;
+
 Object::Connection::operator Variant() const {
 	Dictionary d;
 	d["signal"] = signal;
@@ -1645,6 +1651,11 @@ Error Object::connect(const StringName &p_signal, const Callable &p_callable, ui
 
 	SignalData::Slot slot;
 
+	_was_connected = true;
+	if (target_object) {
+		target_object->_was_connected = true;
+	}
+
 	Connection conn;
 	conn.callable = p_callable;
 	conn.signal = ::Signal(this, p_signal);
@@ -1711,6 +1722,7 @@ void Object::disconnect(const StringName &p_signal, const Callable &p_callable) 
 bool Object::_disconnect(const StringName &p_signal, const Callable &p_callable, bool p_force) {
 	ERR_FAIL_COND_V_MSG(p_callable.is_null(), false, vformat("Cannot disconnect from '%s': the provided callable is null.", p_signal)); // Should use `is_null`, see note in `connect` about the use of `is_valid`.
 	Object *target_object = p_callable.get_object();
+	Callable disconnected_callable; // May hold the last reference to an object, so it must be destroyed after unlocking.
 	ObjectSignalLock signal_lock(this, target_object);
 
 	SignalData *s = signal_map.getptr(p_signal);
@@ -1732,6 +1744,8 @@ bool Object::_disconnect(const StringName &p_signal, const Callable &p_callable,
 			return false;
 		}
 	}
+
+	disconnected_callable = slot->conn.callable;
 
 	if (likely(target_object)) {
 		target_object->connections.erase(slot->cE);
@@ -2407,30 +2421,44 @@ Object::~Object() {
 		ERR_PRINT(vformat("Object '%s' was freed or unreferenced while a signal is being emitted from it. Try connecting to the signal using 'CONNECT_DEFERRED' flag, or use queue_free() to free the object (if this object is a Node) to avoid this error and potential crashes.", to_string()));
 	}
 
-	// Drop all connections to the signals of this object.
-	while (signal_map.size()) {
-		// Avoid regular iteration so erasing is safe.
-		KeyValue<StringName, SignalData> &E = *signal_map.begin();
-		SignalData *s = &E.value;
+	// Do this even if no connection is left, as the thread that dropped the last one may still use this object.
+	if (_was_connected) {
+		{
+			// Drop all connections to the signals of this object.
+			HashMap<StringName, SignalData> dropped_signals; // Destroyed after unlocking.
+			MutexLock destruction_lock(connected_object_destruction_mutex);
 
-		for (const KeyValue<Callable, SignalData::Slot> &slot_kv : s->slot_map) {
-			Object *target = slot_kv.value.conn.callable.get_object();
-			if (likely(target)) {
-				ObjectSignalLock signal_lock(this, target);
-				target->connections.erase(slot_kv.value.cE);
+			for (const KeyValue<StringName, SignalData> &E : signal_map) {
+				for (const KeyValue<Callable, SignalData::Slot> &slot_kv : E.value.slot_map) {
+					Object *target = slot_kv.value.conn.callable.get_object();
+					if (likely(target)) {
+						ObjectSignalLock signal_lock(this, target);
+						target->connections.erase(slot_kv.value.cE);
+					}
+				}
 			}
+
+			dropped_signals = std::move(signal_map);
 		}
 
-		signal_map.erase(E.key);
-	}
+		// Disconnect signals that connect to this object.
+		while (true) {
+			Connection c; // Destroyed after unlocking.
+			MutexLock destruction_lock(connected_object_destruction_mutex);
 
-	// Disconnect signals that connect to this object.
-	while (connections.size()) {
-		Connection c = connections.front()->get();
-		bool disconnected = c.signal.get_object()->_disconnect(c.signal.get_name(), c.callable, true);
-		if (unlikely(!disconnected)) {
-			// If the disconnect has failed, abandon the connection to avoid getting trapped in an infinite loop here.
-			connections.pop_front();
+			{
+				ObjectSignalLock signal_lock(this);
+				if (connections.is_empty()) {
+					break;
+				}
+				c = connections.front()->get();
+			}
+
+			bool disconnected = c.signal.get_object()->_disconnect(c.signal.get_name(), c.callable, true);
+			if (unlikely(!disconnected)) {
+				// If the disconnect has failed, abandon the connection to avoid getting trapped in an infinite loop here.
+				connections.pop_front();
+			}
 		}
 	}
 

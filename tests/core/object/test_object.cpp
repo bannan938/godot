@@ -36,6 +36,8 @@ TEST_FORCE_LINK(test_object)
 #include "core/object/class_db.h"
 #include "core/object/object.h"
 #include "core/object/script_language.h"
+#include "core/os/thread.h"
+#include "core/templates/safe_refcount.h"
 #include "tests/signal_watcher.h"
 
 namespace TestObject {
@@ -677,6 +679,51 @@ TEST_CASE("[Object] RequiredParam Ref<T>") {
 
 	CHECK_EQ(ref->get_reference_count(), extract->get_reference_count());
 }
+
+#ifdef THREADS_ENABLED
+TEST_CASE("[Object] Destroy connected objects on two threads") {
+	// The destructors of both ends of a connection drop it, so they must not run into each other.
+	constexpr int OBJECT_COUNT = 200;
+	constexpr int SIGNAL_COUNT = 8;
+	constexpr int ROUND_COUNT = 200;
+
+	struct ThreadData {
+		Object *targets[OBJECT_COUNT] = {};
+		SafeFlag start;
+
+		static void destroy_targets(void *p_data) {
+			ThreadData *data = static_cast<ThreadData *>(p_data);
+			while (!data->start.is_set()) {
+			}
+			for (Object *target : data->targets) {
+				memdelete(target);
+			}
+		}
+	};
+
+	for (int round = 0; round < ROUND_COUNT; round++) {
+		ThreadData data;
+		Object *sources[OBJECT_COUNT] = {};
+		for (int i = 0; i < OBJECT_COUNT; i++) {
+			sources[i] = memnew(Object);
+			data.targets[i] = memnew(Object);
+			for (int j = 0; j < SIGNAL_COUNT; j++) {
+				const StringName signal_name = "signal_" + itos(j);
+				sources[i]->add_user_signal(MethodInfo(signal_name));
+				sources[i]->connect(signal_name, Callable(data.targets[i], "notify_property_list_changed"));
+			}
+		}
+
+		Thread thread;
+		thread.start(&ThreadData::destroy_targets, &data);
+		data.start.set();
+		for (Object *source : sources) {
+			memdelete(source);
+		}
+		thread.wait_to_finish();
+	}
+}
+#endif // THREADS_ENABLED
 
 TEST_CASE("[Object] RequiredResult") {
 	Ref<RefCounted> ref;
