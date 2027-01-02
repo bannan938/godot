@@ -187,6 +187,7 @@ private:
 		uint32_t awaiters_count = 0;
 		LoadToken *load_token = nullptr;
 		String local_path;
+		Vector<String> ignoring_ancestors; // The loads that this one was started from, as far as they ignore the cache.
 		String type_hint;
 		float progress = 0.0f;
 		float max_reported_progress = 0.0f;

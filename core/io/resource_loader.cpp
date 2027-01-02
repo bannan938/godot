@@ -855,6 +855,13 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 			}
 		}
 
+		bool from_ignoring_load = ignoring_cache && curr_load_task && (curr_load_task->cache_mode == CACHE_MODE_IGNORE || curr_load_task->cache_mode == CACHE_MODE_IGNORE_DEEP);
+		if (from_ignoring_load && (curr_load_task->local_path == local_path || curr_load_task->ignoring_ancestors.has(local_path))) {
+			// Every load that ignores the cache loads its file again, so a resource that depends on itself
+			// would be loaded at one level after the other, without end.
+			ERR_FAIL_V_MSG(Ref<ResourceLoader::LoadToken>(), vformat("Resource '%s' depends on itself, so it can't be loaded with the cache ignored (cyclic resource inclusion).", local_path));
+		}
+
 		load_token.instantiate();
 		load_token->local_path = local_path;
 		if (p_for_user) {
@@ -881,6 +888,11 @@ Ref<ResourceLoader::LoadToken> ResourceLoader::_load_start(const String &p_path,
 					thread_load_tasks[local_path] = load_task;
 					return load_token;
 				}
+			}
+
+			if (from_ignoring_load) {
+				load_task.ignoring_ancestors = curr_load_task->ignoring_ancestors;
+				load_task.ignoring_ancestors.push_back(curr_load_task->local_path);
 			}
 
 			// Task hierarchy
