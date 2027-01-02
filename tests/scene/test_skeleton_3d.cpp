@@ -131,6 +131,46 @@ TEST_CASE("[Skeleton3D] Test per-bone meta") {
 	memdelete(skeleton);
 }
 
+#ifndef DISABLE_DEPRECATED
+TEST_CASE("[SceneTree][Skeleton3D] Global pose without overrides") {
+	Skeleton3D *skeleton = memnew(Skeleton3D);
+	SceneTree::get_singleton()->get_root()->add_child(skeleton);
+	skeleton->add_bone("root");
+	skeleton->add_bone("child");
+	skeleton->add_bone("tip");
+	skeleton->set_bone_parent(1, 0);
+	skeleton->set_bone_parent(2, 1);
+	for (int i = 0; i < 3; i++) {
+		skeleton->set_bone_rest(i, Transform3D());
+	}
+	skeleton->set_bone_pose_position(0, Vector3(1, 0, 0));
+	skeleton->set_bone_pose_position(1, Vector3(0, 2, 0));
+	skeleton->set_bone_pose_position(2, Vector3(0, 0, 3));
+
+	// Without any override it is the global pose.
+	CHECK(skeleton->get_bone_global_pose_no_override(2).origin.is_equal_approx(Vector3(1, 2, 3)));
+
+	// The first override must leave valid values for all bones, also for those it does not make dirty.
+	skeleton->set_bone_global_pose_override(1, Transform3D(Basis(), Vector3(10, 0, 0)), 1.0, true);
+	CHECK(skeleton->get_bone_global_pose(1).origin.is_equal_approx(Vector3(10, 0, 0)));
+	CHECK(skeleton->get_bone_global_pose(2).origin.is_equal_approx(Vector3(10, 0, 3)));
+	CHECK(skeleton->get_bone_global_pose_no_override(0).origin.is_equal_approx(Vector3(1, 0, 0)));
+	CHECK(skeleton->get_bone_global_pose_no_override(1).origin.is_equal_approx(Vector3(1, 2, 0)));
+	CHECK(skeleton->get_bone_global_pose_no_override(2).origin.is_equal_approx(Vector3(1, 2, 3)));
+
+	// It follows later pose changes, also when the global pose of the bone alone is updated first.
+	skeleton->set_bone_pose_position(0, Vector3(2, 0, 0));
+	CHECK(skeleton->get_bone_global_pose(2).origin.is_equal_approx(Vector3(10, 0, 3)));
+	CHECK(skeleton->get_bone_global_pose_no_override(2).origin.is_equal_approx(Vector3(2, 2, 3)));
+
+	skeleton->clear_bones_global_pose_override();
+	CHECK(skeleton->get_bone_global_pose(2).origin.is_equal_approx(Vector3(2, 2, 3)));
+	CHECK(skeleton->get_bone_global_pose_no_override(2).origin.is_equal_approx(Vector3(2, 2, 3)));
+
+	memdelete(skeleton);
+}
+#endif // DISABLE_DEPRECATED
+
 TEST_CASE("[SceneTree][Skeleton3D] Poses are restored after modifiers") {
 	TestSkeletonModifier *modifier_a = nullptr;
 	TestSkeletonModifier *modifier_b = nullptr;

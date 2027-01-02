@@ -188,6 +188,10 @@ private:
 	mutable bool rest_dirty = false;
 
 	bool show_rest_only = false;
+#ifndef DISABLE_DEPRECATED
+	// Until the first override is set, the global pose without overrides equals the global pose, and is not computed.
+	bool global_pose_override_used = false;
+#endif // _DISABLE_DEPRECATED
 	float motion_scale = 1.0;
 
 	uint64_t version = 1;

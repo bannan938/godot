@@ -600,6 +600,10 @@ void Skeleton3D::_update_bone_global_pose(int p_bone) const {
 
 		global_pose *= bone_pose;
 #ifndef DISABLE_DEPRECATED
+		if (global_pose_override_used) {
+			// The bone is no longer dirty after this, so the pose without overrides must be valid too.
+			bone.pose_global_no_override = bone.parent >= 0 ? bones[bone.parent].pose_global_no_override * bone_pose : bone_pose;
+		}
 		if (bone.global_pose_override_amount >= CMP_EPSILON) {
 			global_pose = global_pose.interpolate_with(bone.global_pose_override, bone.global_pose_override_amount);
 		}
@@ -1198,25 +1202,27 @@ void Skeleton3D::_force_update_bone_children_transforms(int p_bone_idx) const {
 		}
 
 #ifndef DISABLE_DEPRECATED
-		if (bone_enabled) {
-			Transform3D pose = b.pose_cache;
-			if (b.parent >= 0) {
-				b.pose_global_no_override = bonesptr[b.parent].pose_global_no_override * pose;
+		if (global_pose_override_used) {
+			if (bone_enabled) {
+				Transform3D pose = b.pose_cache;
+				if (b.parent >= 0) {
+					b.pose_global_no_override = bonesptr[b.parent].pose_global_no_override * pose;
+				} else {
+					b.pose_global_no_override = pose;
+				}
 			} else {
-				b.pose_global_no_override = pose;
+				if (b.parent >= 0) {
+					b.pose_global_no_override = bonesptr[b.parent].pose_global_no_override * b.rest;
+				} else {
+					b.pose_global_no_override = b.rest;
+				}
 			}
-		} else {
-			if (b.parent >= 0) {
-				b.pose_global_no_override = bonesptr[b.parent].pose_global_no_override * b.rest;
-			} else {
-				b.pose_global_no_override = b.rest;
+			if (b.global_pose_override_amount >= CMP_EPSILON) {
+				b.global_pose = b.global_pose.interpolate_with(b.global_pose_override, b.global_pose_override_amount);
 			}
-		}
-		if (b.global_pose_override_amount >= CMP_EPSILON) {
-			b.global_pose = b.global_pose.interpolate_with(b.global_pose_override, b.global_pose_override_amount);
-		}
-		if (b.global_pose_override_reset) {
-			b.global_pose_override_amount = 0.0;
+			if (b.global_pose_override_reset) {
+				b.global_pose_override_amount = 0.0;
+			}
 		}
 #endif // _DISABLE_DEPRECATED
 
@@ -1436,6 +1442,13 @@ void Skeleton3D::clear_bones_global_pose_override() {
 void Skeleton3D::set_bone_global_pose_override(int p_bone, const Transform3D &p_pose, real_t p_amount, bool p_persistent) {
 	const int bone_size = bones.size();
 	ERR_FAIL_INDEX(p_bone, bone_size);
+	if (!global_pose_override_used) {
+		// No bone has had an override so far, so the global poses are the ones without overrides. Bones that are dirty are computed again from these.
+		for (int i = 0; i < bone_size; i++) {
+			bones[i].pose_global_no_override = bones[i].global_pose;
+		}
+		global_pose_override_used = true;
+	}
 	bones[p_bone].global_pose_override_amount = p_amount;
 	bones[p_bone].global_pose_override = p_pose;
 	bones[p_bone].global_pose_override_reset = !p_persistent;
@@ -1453,7 +1466,7 @@ Transform3D Skeleton3D::get_bone_global_pose_no_override(int p_bone) const {
 	const int bone_size = bones.size();
 	ERR_FAIL_INDEX_V(p_bone, bone_size, Transform3D());
 	_force_update_all_dirty_bones();
-	return bones[p_bone].pose_global_no_override;
+	return global_pose_override_used ? bones[p_bone].pose_global_no_override : bones[p_bone].global_pose;
 }
 
 #ifndef PHYSICS_3D_DISABLED
