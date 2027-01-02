@@ -40,6 +40,7 @@ TEST_FORCE_LINK(test_resource)
 #include "core/object/message_queue.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
+#include "core/templates/safe_refcount.h"
 #include "scene/main/node.h"
 #include "tests/test_tools.h"
 #include "tests/test_utils.h"
@@ -681,6 +682,58 @@ TEST_CASE("[Resource] Loading the same resource in several WorkerThreadPool task
 	CHECK_MESSAGE(connected_once, "The connection made during the load should exist once.");
 	CHECK_MESSAGE(same_resource, "Every task should get the same resource.");
 	CHECK_MESSAGE(!error_detector.has_error, "No load should print an error.");
+}
+
+struct SharedDependencyTestData {
+	String paths[8];
+	Ref<Resource> resources[8];
+};
+
+static void shared_dependency_test_load(void *p_userdata) {
+	// Every task finds the next path, so that the tasks need no data of their own.
+	static SafeNumeric<uint32_t> next;
+	SharedDependencyTestData *data = static_cast<SharedDependencyTestData *>(p_userdata);
+	const uint32_t index = next.postincrement() % 8;
+	data->resources[index] = ResourceLoader::load(data->paths[index]);
+}
+
+TEST_CASE("[Resource] Waiting for WorkerThreadPool tasks that loaded resources with a shared dependency") {
+	if (!ClassDB::class_exists("ChangedConnectionTestResource")) {
+		GDREGISTER_CLASS(ChangedConnectionTestResource);
+	}
+	ErrorDetector error_detector;
+	bool all_waited = true;
+	bool all_loaded = true;
+	for (int i = 0; i < 200; i++) {
+		// New paths each time, so that no load finds a resource in the cache.
+		Ref<Resource> shared = memnew(Resource);
+		const String shared_path = TestUtils::get_temp_path(vformat("shared_dependency_%d.tres", i));
+		ResourceSaver::save(shared, shared_path);
+		shared->set_path(shared_path); // Makes it an external resource of the ones below.
+		SharedDependencyTestData data;
+		for (int j = 0; j < 8; j++) {
+			Ref<ChangedConnectionTestResource> resource = memnew(ChangedConnectionTestResource);
+			resource->set_child(shared);
+			data.paths[j] = TestUtils::get_temp_path(vformat("shared_dependency_%d_%d.tres", i, j));
+			ResourceSaver::save(resource, data.paths[j]);
+		}
+		shared.unref();
+
+		WorkerThreadPool::TaskID tasks[8];
+		for (int j = 0; j < 8; j++) {
+			tasks[j] = WorkerThreadPool::get_singleton()->add_native_task(&shared_dependency_test_load, &data, true);
+		}
+		for (int j = 0; j < 8; j++) {
+			// The loader must not have waited for a task that it did not create, as that removes the task.
+			all_waited = all_waited && WorkerThreadPool::get_singleton()->wait_for_task_completion(tasks[j]) == OK;
+		}
+		for (int j = 0; j < 8; j++) {
+			all_loaded = all_loaded && data.resources[j].is_valid();
+		}
+	}
+	CHECK_MESSAGE(all_waited, "Every task should still be known to the pool when its owner waits for it.");
+	CHECK_MESSAGE(all_loaded, "Every task should have loaded its resource.");
+	CHECK_MESSAGE(!error_detector.has_error, "No load or wait should print an error.");
 }
 
 TEST_CASE("[Resource] Breaking circular references on save") {

@@ -205,6 +205,9 @@ private:
 		bool started_load : 1;
 		bool finished_load : 1;
 		bool connections_propagated : 1;
+		// The task ID belongs to a task that the loader did not create, so the loader must not wait for it,
+		// as waiting removes a completed task from the pool.
+		bool task_borrowed : 1;
 
 		struct ResourceChangedConnection {
 			Resource *source = nullptr;
@@ -220,7 +223,8 @@ private:
 				use_sub_threads(false),
 				started_load(false),
 				finished_load(false),
-				connections_propagated(false) {}
+				connections_propagated(false),
+				task_borrowed(false) {}
 	};
 	static void _run_load_task(void *p_userdata);
 
