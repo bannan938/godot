@@ -2464,7 +2464,9 @@ void fragment_shader(in SceneData scene_data) {
 	normal_bias -= light_dir * dot(light_dir, normal_bias); \
 	m_var.xyz += normal_bias;
 
-					if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_RAYTRACED_SHADOWS) && directional_lights.data[i].raytraced_shadow_index != 0xFFFFFFFF) {
+					if (vertex.z <= directional_lights.data[i].fade_to) {
+						// Beyond the shadow distance. The fade below removes the shadow, so there is nothing to sample.
+					} else if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_RAYTRACED_SHADOWS) && directional_lights.data[i].raytraced_shadow_index != 0xFFFFFFFF) {
 						// The shadow was traced for this pixel before this pass, so the shadow cascades are not read.
 						vec4 raytraced_shadows = texelFetch(sampler2D(raytraced_shadow_buffer, SAMPLER_NEAREST_CLAMP), ivec2(gl_FragCoord.xy), 0);
 						uint raytraced_shadow_index = directional_lights.data[i].raytraced_shadow_index;
